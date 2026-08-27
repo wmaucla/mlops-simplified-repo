@@ -1,15 +1,20 @@
 ---
-# Ansible alternative to scripts/cursor_steps.sh -- same end-to-end sequence, using
-# kubernetes.core modules + Jinja templating instead of raw kubectl/sed. Kept alongside the shell
-# script deliberately (not a replacement); see AGENT.md for why both exist.
+# Ansible alternative to scripts/deploy.sh + scripts/end_to_end_pipeline.sh -- same end states,
+# using kubernetes.core modules + Jinja templating instead of raw kubectl/sed. Kept alongside the
+# shell scripts deliberately (not a replacement); see AGENT.md for why both exist.
 #
 # Usage:
 #   ansible-galaxy collection install -r ansible/requirements.yml
 #   ansible-playbook ansible/playbook.yml
 #
-# The minikube reset (delete + start) is behind the "reset" tag since it's destructive to any
-# cluster you already have up -- skip it against a cluster you want to keep:
-#   ansible-playbook ansible/playbook.yml --skip-tags reset
+# Tags, so this can match either shell script's scope exactly:
+#   --tags reset      minikube delete && start (destructive -- only scripts/end_to_end_pipeline.sh
+#                      does this; scripts/deploy.sh never resets an existing cluster)
+#   --tags pipeline    submit the training Argo Workflow + ArgoCD deploy + sample the model
+#
+# Same end state as scripts/deploy.sh: --skip-tags reset --skip-tags pipeline
+# Same end state as scripts/end_to_end_pipeline.sh (minus the destructive reset): --tags pipeline
+# Full destructive from-scratch run, matching end_to_end_pipeline.sh exactly: no flags at all
 #
 # If `docker build`/`docker run` fail after this with a "client version X is too new" error, your
 # host docker CLI negotiates a newer API version than minikube's internal dockerd supports -- set
@@ -39,149 +44,170 @@
           ansible.builtin.command: minikube start --cpus=4 --memory=16384
           changed_when: true
 
-    - name: Initialize and apply terraform
-      community.general.terraform:
-        project_path: "{{ repo_root }}/tf"
-        force_init: true
-        state: present
+    # `always` here doesn't mean "runs even with --skip-tags infra" (there's no such tag) -- it's
+    # the reserved Ansible tag meaning "run regardless of --tags/--skip-tags filtering elsewhere in
+    # this play." Without it, `--tags pipeline` skips every untagged task, including the ones that
+    # set postgres_host/postgres_password -- confirmed live: that's exactly what happened before
+    # this block existed (`'postgres_host' is undefined` on the first pipeline-tagged task).
+    - name: Bootstrap infra and build the pipeline image (same end state as scripts/deploy.sh)
+      tags: [always]
+      block:
+        - name: Check whether minikube is already running
+          ansible.builtin.command: minikube status
+          register: minikube_status_check
+          failed_when: false
+          changed_when: false
 
-    - name: Wait for the postgres pod to be Ready
-      kubernetes.core.k8s_info:
-        kind: Pod
-        namespace: default
-        label_selectors:
-          - app.kubernetes.io/name=postgresql
-        wait: true
-        wait_condition:
-          type: Ready
-          status: "True"
-        wait_timeout: 120
+        - name: Start minikube if the check above found it isn't running yet
+          ansible.builtin.command: minikube start --cpus=4 --memory=16384
+          when: minikube_status_check.rc != 0
+          changed_when: true
 
-    - name: Look up the postgres pod (for its IP -- no stable in-cluster DNS wired up, see AGENT.md)
-      kubernetes.core.k8s_info:
-        kind: Pod
-        namespace: default
-        name: psql-postgresql-0
-      register: psql_pod
+        - name: Initialize and apply terraform
+          community.general.terraform:
+            project_path: "{{ repo_root }}/tf"
+            force_init: true
+            state: present
 
-    - name: Look up the postgres password secret
-      kubernetes.core.k8s_info:
-        kind: Secret
-        namespace: default
-        name: psql-postgresql
-      register: psql_secret
+        - name: Wait for the postgres pod to be Ready
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: default
+            label_selectors:
+              - app.kubernetes.io/name=postgresql
+            wait: true
+            wait_condition:
+              type: Ready
+              status: "True"
+            wait_timeout: 120
 
-    - name: Set postgres connection facts
-      ansible.builtin.set_fact:
-        postgres_host: "{{ psql_pod.resources[0].status.podIP }}"
-        postgres_password: "{{ psql_secret.resources[0].data['postgres-password'] | b64decode }}"
+        - name: Look up the postgres pod (for its IP -- no stable in-cluster DNS wired up, see AGENT.md)
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: default
+            name: psql-postgresql-0
+          register: psql_pod
 
-    - name: Render app/feast/feature_store.yaml with the live postgres connection info
-      ansible.builtin.template:
-        src: templates/feature_store.yaml.j2
-        dest: "{{ repo_root }}/app/feast/feature_store.yaml"
+        - name: Look up the postgres password secret
+          kubernetes.core.k8s_info:
+            kind: Secret
+            namespace: default
+            name: psql-postgresql
+          register: psql_secret
 
-    - name: Build the pipeline image inside minikube's docker daemon
-      ansible.builtin.shell: |
-        set -euo pipefail
-        eval $(minikube docker-env)
-        {% if docker_api_version %}export DOCKER_API_VERSION="{{ docker_api_version }}"{% endif %}
-        docker build -t {{ pipeline_image }} "{{ repo_root }}"
-      args:
-        executable: /bin/bash
+        - name: Set postgres connection facts
+          ansible.builtin.set_fact:
+            postgres_host: "{{ psql_pod.resources[0].status.podIP }}"
+            postgres_password: "{{ psql_secret.resources[0].data['postgres-password'] | b64decode }}"
+
+        - name: Render app/feast/feature_store.yaml with the live postgres connection info
+          ansible.builtin.template:
+            src: templates/feature_store.yaml.j2
+            dest: "{{ repo_root }}/app/feast/feature_store.yaml"
+
+        - name: Build the pipeline image inside minikube's docker daemon
+          ansible.builtin.shell: |
+            set -euo pipefail
+            eval $(minikube docker-env)
+            {% if docker_api_version %}export DOCKER_API_VERSION="{{ docker_api_version }}"{% endif %}
+            docker build -t {{ pipeline_image }} "{{ repo_root }}"
+          args:
+            executable: /bin/bash
+          changed_when: true
+
+    # --- Everything above this line is the same end state as scripts/deploy.sh. Everything below
+    # is tagged `pipeline` and matches scripts/end_to_end_pipeline.sh: submit training as a real
+    # Argo Workflow (not raw kubectl-applied Pods -- see AGENT.md's "Training and deployment are
+    # decoupled..." section for why this distinction matters), then deploy via a real ArgoCD sync,
+    # then sample the result. ---
+
+    - name: Submit the training pipeline as an Argo Workflow and wait for it to finish
+      tags: [pipeline]
+      ansible.builtin.command:
+        argv:
+          - argo
+          - submit
+          - --watch
+          - -n
+          - argo
+          - --from
+          - workflowtemplate/mlops-pipeline
+          - -p
+          - "postgres-host={{ postgres_host }}"
+          - -p
+          - "postgres-password={{ postgres_password }}"
       changed_when: true
 
-    - name: Apply the dataflow pod
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Pod
-          metadata:
-            name: metaflow-dataflow-pod
-            namespace: default
-          spec:
-            restartPolicy: Never
-            containers:
-              - name: metaflow-sample-container
-                image: "{{ pipeline_image }}"
-                imagePullPolicy: Never
-                env:
-                  - name: POSTGRES_HOST
-                    value: "{{ postgres_host }}"
-                  - name: POSTGRES_PASSWORD
-                    value: "{{ postgres_password }}"
-                command: ["python"]
-                args: ["app/dataflow.py", "run"]
-
-    - name: Wait for the dataflow pod to finish
-      kubernetes.core.k8s_info:
-        kind: Pod
-        namespace: default
-        name: metaflow-dataflow-pod
-      register: dataflow_pod
-      until: dataflow_pod.resources | length > 0 and dataflow_pod.resources[0].status.phase in ["Succeeded", "Failed"]
-      retries: 60
-      delay: 10
-      failed_when: dataflow_pod.resources[0].status.phase == "Failed"
-
-    - name: Apply the modelflow pod
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Pod
-          metadata:
-            name: metaflow-modelflow-pod
-            namespace: default
-          spec:
-            restartPolicy: Never
-            containers:
-              - name: metaflow-container
-                image: "{{ pipeline_image }}"
-                imagePullPolicy: Never
-                # MINIO_ENDPOINT is left unset: modelflow.py's own default (http://minio:9000)
-                # already points at the in-cluster minio Service.
-                command: ["python"]
-                args: ["app/modelflow.py", "run"]
-
-    - name: Wait for the modelflow pod to finish
-      kubernetes.core.k8s_info:
-        kind: Pod
-        namespace: default
-        name: metaflow-modelflow-pod
-      register: modelflow_pod
-      until: modelflow_pod.resources | length > 0 and modelflow_pod.resources[0].status.phase in ["Succeeded", "Failed"]
-      retries: 60
-      delay: 10
-      failed_when: modelflow_pod.resources[0].status.phase == "Failed"
-
-    - name: Deploy the native model server
-      kubernetes.core.k8s:
-        state: present
-        src: "{{ item }}"
-      loop:
-        - "{{ repo_root }}/k8s/model-deployment.yaml"
-        - "{{ repo_root }}/k8s/model-service.yaml"
-
-    - name: Wait for the model-server deployment to become available
-      kubernetes.core.k8s_info:
-        kind: Deployment
-        namespace: default
-        name: model-server
-        wait: true
-        wait_condition:
-          type: Available
-          status: "True"
-        wait_timeout: 300
-
-    - name: Sample the deployed model
+    - name: Deploy the trained model and sample it
+      tags: [pipeline]
       block:
+        - name: Start a background port-forward to argocd-server
+          ansible.builtin.shell: |
+            nohup kubectl port-forward svc/argocd-server -n argocd 8443:443 \
+              > /tmp/ansible-argocd-port-forward.log 2>&1 < /dev/null &
+            echo $!
+          register: argocd_port_forward
+          changed_when: true
+
+        - name: Wait for argocd-server to come up
+          ansible.builtin.uri:
+            url: https://localhost:8443/healthz
+            validate_certs: false
+            status_code: 200
+          register: argocd_health
+          until: argocd_health.status == 200
+          retries: 15
+          delay: 1
+
+        - name: Look up the ArgoCD initial admin password
+          kubernetes.core.k8s_info:
+            kind: Secret
+            namespace: argocd
+            name: argocd-initial-admin-secret
+          register: argocd_secret
+
+        - name: Log the argocd CLI in
+          ansible.builtin.command:
+            argv:
+              - argocd
+              - login
+              - localhost:8443
+              - --username
+              - admin
+              - --password
+              - "{{ argocd_secret.resources[0].data.password | b64decode }}"
+              - --insecure
+          changed_when: true
+          no_log: true
+
+        - name: Sync the model-serving Application (fully local -- no git commit needed, see AGENT.md)
+          ansible.builtin.command:
+            argv:
+              - argocd
+              - app
+              - sync
+              - mlops-model-serving
+              - --local
+              - "{{ repo_root }}/k8s"
+          changed_when: true
+
+        - name: Wait for the model-server deployment to become available
+          kubernetes.core.k8s_info:
+            kind: Deployment
+            namespace: default
+            name: model-server
+            wait: true
+            wait_condition:
+              type: Available
+              status: "True"
+            wait_timeout: 300
+
         - name: Start a background port-forward to model-service
           ansible.builtin.shell: |
-            nohup kubectl port-forward svc/model-service 8080:80 > /tmp/ansible-model-port-forward.log 2>&1 < /dev/null &
+            nohup kubectl port-forward svc/model-service 8080:80 \
+              > /tmp/ansible-model-port-forward.log 2>&1 < /dev/null &
             echo $!
-          register: port_forward
+          register: model_port_forward
           changed_when: true
 
         - name: Wait for the port-forward to come up
@@ -207,8 +233,14 @@
           ansible.builtin.debug:
             var: prediction.json
       always:
-        - name: Kill the port-forward
-          ansible.builtin.shell: "kill {{ port_forward.stdout_lines[-1] }}"
-          when: port_forward.stdout_lines is defined
+        - name: Kill the argocd-server port-forward
+          ansible.builtin.shell: "kill {{ argocd_port_forward.stdout_lines[-1] }}"
+          when: argocd_port_forward.stdout_lines is defined
+          failed_when: false
+          changed_when: false
+
+        - name: Kill the model-service port-forward
+          ansible.builtin.shell: "kill {{ model_port_forward.stdout_lines[-1] }}"
+          when: model_port_forward is defined and model_port_forward.stdout_lines is defined
           failed_when: false
           changed_when: false

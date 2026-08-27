@@ -49,9 +49,9 @@ Note that Kafka is not shown (yet) in this example.
 ├── k8s/               steady-state serving manifests -- GitOps-managed by ArgoCD, manual sync only
 ├── jobs/archive/       ARCHIVED one-off metaflow pod manifests -- superseded by argo-workflows/
 ├── argocd/             ArgoCD Application definition (manual-sync-only)
-├── argo-workflows/     the active Argo WorkflowTemplate (training only, no auto-deploy)
+├── argo-workflows/     the active Argo WorkflowTemplate (training only, no auto-deploy) + UI RBAC
 │   └── archive/         an earlier version that also auto-deployed -- kept for reference
-├── ansible/            Ansible playbook, alternative to scripts/end_to_end_pipeline.sh
+├── ansible/            Ansible playbook, tagged equivalent of scripts/deploy.sh + end_to_end_pipeline.sh
 ├── debugging/          throwaway debug pods
 ├── scripts/            end_to_end_pipeline.sh (full bootstrap), deploy.sh (infra-only setup)
 └── icons/              diagram assets
@@ -178,18 +178,12 @@ kubectl logs -f sample-requests
 kubectl delete pod sample-requests
 ```
 
-### Poking at ArgoCD / Argo Workflows directly
+### Poking at ArgoCD directly
 
 ```bash
-# ArgoCD UI (user: admin)
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
 kubectl port-forward svc/argocd-server -n argocd 8443:443
-# open https://localhost:8443
-
-# Argo Workflows UI
-kubectl port-forward svc/argo-workflows-server -n argo 2746:2746
-# open https://localhost:2746 -- depending on the chart's auth-mode default you may need a
-# token from `argo auth token`
+# open https://localhost:8443 (user: admin)
 
 # argocd CLI login, if you'd rather use `argocd app sync` than the kubectl-patch trick above
 brew install argocd   # or see https://argo-cd.readthedocs.io/en/stable/cli_installation/
@@ -199,9 +193,70 @@ argocd login localhost:8443 --username admin \
   --insecure
 ```
 
-### Ansible (alternative to scripts/end_to_end_pipeline.sh)
+### Submitting a training run from the Argo Workflows UI
 
-`ansible/playbook.yml` runs the *older* end-to-end sequence -- minikube reset, terraform, postgres connection lookup, image build, data/model pipeline, model deploy, sample request, all in one pass -- using `kubernetes.core` modules and Jinja templating instead of raw `kubectl`/`sed`. It predates the Argo Workflows formalization and the training/deploy decoupling above: it still applies the dataflow/modelflow steps as plain Pods (not an Argo Workflow) and still auto-deploys+samples the model at the end, rather than stopping for a manual ArgoCD sync. It's kept alongside the shell script as a distinct, self-contained alternative rather than kept in lockstep with it; use whichever fits your workflow.
+An alternative to `argo submit` from the CLI. Do these in order -- the port-forward has to be up
+*before* the login step, since the UI needs it to even load:
+
+**1. Port-forward to the server:**
+
+```bash
+kubectl port-forward svc/argo-workflows-server -n argo 2746:2746
+```
+
+Then open **`http://localhost:2746`** -- plain `http`, not `https`. The Argo Workflows server doesn't
+terminate TLS on this port; `https://` on this port just resets the connection (confirmed live).
+
+**2. Mint a bearer token and log in.** The UI's login is a *different* auth path from `argo submit`,
+which talks to the Kubernetes API directly using your own kubeconfig and doesn't need a token at all.
+This one needs a real bearer token for the `argo-workflow` service account (this repo's
+`argo-workflows/ui-rbac.yaml`, applied by terraform, grants it exactly enough access to browse and
+submit -- verified live, not just wired up and hoped for):
+
+```bash
+kubectl create token argo-workflow -n argo
+```
+
+Or mint it pre-prefixed with `Bearer ` and copy it straight to your clipboard in one shot (Linux/X11 --
+swap `xclip -selection clipboard` for `pbcopy` on macOS, or `wl-copy` on Wayland):
+
+```bash
+printf 'Bearer %s' "$(kubectl create token argo-workflow -n argo)" | xclip -selection clipboard
+```
+
+Tokens expire in 1 hour (`kubectl create token`'s default TTL) -- re-run this right before logging in
+if it's been a while. In the browser: click **Login**, paste the token into the token field (it needs
+the `Bearer ` prefix included, i.e. paste `Bearer <token>`, not just the bare token) → **Login**.
+
+**3. Submit the pipeline:** **Workflow Templates** in the left sidebar → click **mlops-pipeline** →
+**Submit** → fill in the `postgres-host` and `postgres-password` parameters (same values
+`argo submit -p ...` would take -- see step 5) → **Submit** again to actually launch it. You'll land
+on the live workflow view, which streams the same dataflow → modelflow progress `argo submit --watch`
+shows in a terminal.
+
+**Don't submit with the form's pre-filled defaults as-is.** `postgres-password` genuinely defaults to
+the right value (`hello` -- hardcoded in `tf/postgres.tf`), but `postgres-host` defaults to
+`REPLACE_ME_WITH_POSTGRES_POD_IP` on purpose, so an unedited submission fails fast and obviously
+instead of a confusing `Connection refused` (postgres has no stable in-cluster DNS name wired up here
+-- see [AGENT.md](AGENT.md)). Get the real value and overwrite the field before submitting:
+
+```bash
+kubectl get pod psql-postgresql-0 -o jsonpath='{.status.podIP}'
+```
+
+### Ansible (alternative to scripts/deploy.sh + scripts/end_to_end_pipeline.sh)
+
+`ansible/playbook.yml` is a tagged equivalent of the two shell scripts, using `kubernetes.core` modules
+and Jinja templating instead of raw `kubectl`/`sed`, and the same `argo submit` + `argocd app sync --local`
+sequence described above (real Argo Workflow for training, fully local ArgoCD sync for deploy -- not
+raw Pods, and kept in lockstep with the shell scripts, not a separate flow). Pick whichever tags match
+the end state you want:
+
+| Tags | Matches |
+| --- | --- |
+| `--skip-tags reset --skip-tags pipeline` | `scripts/deploy.sh` (infra + image build, non-destructive, stops before training) |
+| `--tags pipeline` | `scripts/end_to_end_pipeline.sh` minus the destructive reset (train, deploy, sample) |
+| *(no flags)* | `scripts/end_to_end_pipeline.sh` exactly (destructive minikube reset included) |
 
 Install (either path works; Ansible itself needs a real Python, not just a `pip install` in some setups):
 
@@ -218,16 +273,22 @@ ansible-galaxy collection install -r ansible/requirements.yml
 pip install --user kubernetes
 ```
 
-Run it:
+Run the full destructive flow (mirrors `scripts/end_to_end_pipeline.sh`):
 
 ```bash
 ansible-playbook ansible/playbook.yml
 ```
 
-The minikube reset (delete + start) is destructive to any cluster you already have up -- skip it if you want to keep what's running and just re-run the rest:
+Or, against a cluster you already have up (mirrors `scripts/deploy.sh` -- infra + image build only):
 
 ```bash
-ansible-playbook ansible/playbook.yml --skip-tags reset
+ansible-playbook ansible/playbook.yml --skip-tags reset --skip-tags pipeline
+```
+
+Or train + deploy + sample against infra that's already up:
+
+```bash
+ansible-playbook ansible/playbook.yml --tags pipeline
 ```
 
 Same `docker`/minikube API version caveat as everywhere else in this README applies to the image-build task; pass `-e docker_api_version=<version>` if you hit it (see [AGENT.md](AGENT.md)).

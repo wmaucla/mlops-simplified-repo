@@ -3,9 +3,15 @@
 #   argo submit --watch -n argo --from workflowtemplate/mlops-pipeline \
 #     -p postgres-host=$PSQL_POD_IP -p postgres-password=$POSTGRES_PASSWORD
 #
-# postgres-host/postgres-password default to the same placeholder values used elsewhere in this
-# repo's demo manifests -- same pre-existing caveat applies: postgres has no stable in-cluster
-# DNS wired up here, so the real pod IP has to be supplied (see AGENT.md).
+# postgres-password genuinely defaults to "hello" -- that's hardcoded in tf/postgres.tf, not a
+# placeholder, so it's always correct as-is. postgres-host has no such fixed value (no stable
+# in-cluster DNS wired up for postgres here, see AGENT.md) -- its default is deliberately an
+# invalid hostname rather than a plausible-looking IP like 0.0.0.0, so an unedited UI submission
+# fails fast with a clear DNS error instead of a confusing "connection refused" (confirmed live:
+# a real submit with this left as default failed with psycopg2.OperationalError: connection to
+# server at "0.0.0.0" ... Connection refused -- easy to miss that it's a bogus value at all).
+# Get the real one with:
+#   kubectl get pod psql-postgresql-0 -o jsonpath='{.status.podIP}'
 #
 # Deliberately trains only -- it does NOT deploy the model. Training and deployment are decoupled:
 # a new model landing in minio doesn't automatically start serving traffic. Deploying is a separate,
@@ -24,7 +30,7 @@ spec:
   arguments:
     parameters:
       - name: postgres-host
-        value: "0.0.0.0"
+        value: "REPLACE_ME_WITH_POSTGRES_POD_IP"
       - name: postgres-password
         value: "hello"
       - name: pipeline-image

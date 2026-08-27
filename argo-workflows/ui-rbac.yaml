@@ -1,0 +1,32 @@
+# Grants the "argo-workflow" ServiceAccount (created via workflow.serviceAccount.create=true in
+# tf/argo.tf) enough access to browse and submit from the Argo Workflows *web UI*, not just via the
+# `argo` CLI. These are separate code paths with separate RBAC: `argo submit` from the CLI talks
+# directly to the Kubernetes API using your own kubeconfig, which is why it already works without
+# this file. The web UI instead goes through the argo-server component's own HTTP API, which
+# checks the bearer token's own RBAC -- without this, `kubectl create token argo-workflow -n argo`
+# produces a token that authenticates fine but gets 403 Forbidden trying to list WorkflowTemplates
+# (confirmed live). Verified live with this exact Role: lists templates and successfully submits a
+# real workflow via the UI's own submit API, no broader permissions needed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-workflow-ui-access
+  namespace: argo
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflowtemplates", "workflows", "cronworkflows"]
+    verbs: ["get", "list", "watch", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-workflow-ui-access
+  namespace: argo
+subjects:
+  - kind: ServiceAccount
+    name: argo-workflow
+    namespace: argo
+roleRef:
+  kind: Role
+  name: argo-workflow-ui-access
+  apiGroup: rbac.authorization.k8s.io

@@ -80,7 +80,7 @@ resource "null_resource" "apply_argo_workflows_pipeline" {
   }
 
   provisioner "local-exec" {
-    command = "kubectl apply -f ${path.module}/../argo-workflows/pipeline-workflowtemplate.yaml"
+    command = "kubectl apply -f ${path.module}/../argo-workflows/pipeline-workflowtemplate.yaml && kubectl apply -f ${path.module}/../argo-workflows/ui-rbac.yaml"
   }
 
   depends_on = [helm_release.argo_workflows]
