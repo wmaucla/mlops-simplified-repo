@@ -1,10 +1,11 @@
 #!/bin/bash
-# Full from-scratch bootstrap: minikube, terraform (postgres/minio/monitoring/ArgoCD/Argo
-# Workflows), postgres connection patching, image build, and the training pipeline (dataflow +
-# modelflow), submitted as a formalized Argo Workflow rather than raw `kubectl apply` of Pod
-# manifests (see argo-workflows/pipeline-workflowtemplate.yaml). Deploying the trained model to
-# serving is a deliberately separate, manual step -- see the ArgoCD instructions this script
-# prints at the end, and AGENT.md for why.
+# Full from-scratch bootstrap: minikube, terraform (postgres/minio/mlflow/monitoring/ArgoCD/Argo
+# Workflows), postgres connection patching, image build (pipeline + mlflow-server), and the
+# training pipeline (dataflow + modelflow), submitted as a formalized Argo Workflow rather than raw
+# `kubectl apply` of Pod manifests (see argo-workflows/pipeline-workflowtemplate.yaml). Training runs
+# are tracked in mlflow (see AGENT.md for UI access). Deploying the trained model to serving is a
+# deliberately separate, manual step -- see the ArgoCD instructions this script prints at the end,
+# and AGENT.md for why.
 
 # Always operate relative to the repo root, regardless of where this is invoked from.
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -109,22 +110,37 @@ sed -i "s|^\(\s*path: postgresql://postgres:[^@]*@\)[^:]*|\1$PSQL_POD_IP|" app/f
 sed -i "12s/.*/    password: $POSTGRES_PASSWORD/" app/feast/feature_store.yaml
 sed -i "s|\(path: postgresql://postgres:\)[^@]*\(@.*\)|\1$POSTGRES_PASSWORD\2|" app/feast/feature_store.yaml
 
-# Step 7: Build Docker image for pipeline inside Minikube's Docker
-# Set Docker env to Minikube
+# Step 7: Build the pipeline image and the mlflow tracking-server image, both inside minikube's
+# docker daemon. mlflow-deployment (applied by terraform in Step 3) can't actually start until the
+# mlflow-server image exists -- it'll sit in ImagePullBackOff until this step builds it.
 eval $(minikube docker-env)
-# Build the Docker image
 if ! docker build -t pipeline .; then
   echo "Docker build failed. Exiting." >&2
   exit 1
 fi
 
+if ! docker build -t mlflow-server ./mlflow; then
+  echo "mlflow-server image build failed. Exiting." >&2
+  exit 1
+fi
+
+echo "Waiting for the mlflow tracking server to become available..."
+kubectl wait --for=condition=available deployment/mlflow-deployment --timeout=120s
+
 # Step 8: Submit the training pipeline (dataflow -> modelflow) as an Argo Workflow and wait for it
-# to finish. `--watch` streams status and steps live, and exits non-zero on failure -- no need to
-# hand-roll a status-polling loop.
-echo "Submitting the mlops-pipeline Argo Workflow..."
-if ! argo submit --watch -n argo --from workflowtemplate/mlops-pipeline \
-  -p postgres-host="$PSQL_POD_IP" -p postgres-password="$POSTGRES_PASSWORD"; then
-  echo "Argo Workflow failed. Exiting." >&2
+# to finish. `--watch` streams status live, but its own exit code is NOT reliable for detecting a
+# failed workflow -- confirmed live: `argo submit --watch` returns 0 even when the workflow's final
+# phase is Failed. `--name` gives it a deterministic name so the actual phase can be checked
+# directly via `kubectl get workflow` afterward, which does report it accurately.
+WORKFLOW_NAME="mlops-pipeline-$(date +%s)"
+echo "Submitting the mlops-pipeline Argo Workflow ($WORKFLOW_NAME)..."
+argo submit --watch -n argo --from workflowtemplate/mlops-pipeline --name "$WORKFLOW_NAME" \
+  -p postgres-host="$PSQL_POD_IP" -p postgres-password="$POSTGRES_PASSWORD"
+
+WORKFLOW_PHASE=$(kubectl get workflow -n argo "$WORKFLOW_NAME" -o jsonpath='{.status.phase}')
+if [ "$WORKFLOW_PHASE" != "Succeeded" ]; then
+  echo "Argo Workflow finished with phase '$WORKFLOW_PHASE', not Succeeded. Exiting." >&2
+  echo "Check logs with: kubectl logs -n argo -l workflows.argoproj.io/workflow=$WORKFLOW_NAME --all-containers" >&2
   exit 1
 fi
 
@@ -218,6 +234,8 @@ if [ "$MODEL_READY" -eq 1 ]; then
     -H "Content-Type: application/json" \
     -d '{"data": [[1.0, 2.0, 3.0, 4.0]]}'
   echo
+  echo
+  echo "View this run in MLflow: kubectl port-forward svc/mlflow 5001:5000, then open http://localhost:5001"
 else
   echo
   echo "Timed out after $((MODEL_WAIT_MAX_SECONDS / 60)) minutes waiting for model-server."

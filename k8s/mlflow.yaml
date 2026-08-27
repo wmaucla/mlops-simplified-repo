@@ -1,0 +1,114 @@
+# MLflow tracking server: run/param/metric tracking + model registry, with a UI for visibility into
+# training history (see AGENT.md for port-forward instructions). Backed by the postgres and minio
+# instances already deployed elsewhere in this repo, rather than new dedicated infra:
+#   - Backend store: the same postgres instance dataflow.py/feast use, but its OWN database
+#     ("mlflow", not "mydb") -- confirmed live that sharing "mydb" breaks training: dataflow.py's
+#     create_db step does `DROP DATABASE IF EXISTS mydb` on every run to reset it, which fails with
+#     "database mydb is being accessed by other users" as soon as mlflow's own connection pool holds
+#     it open. A dedicated database sidesteps that entirely. The create-mlflow-db initContainer below
+#     creates it (postgres has no `CREATE DATABASE IF NOT EXISTS`) and retries until it either
+#     succeeds or confirms the database already exists -- a plain `createdb || true` isn't enough:
+#     confirmed live that right after a fresh `minikube start`, this initContainer can run before
+#     cluster DNS is fully warmed up ("could not translate host name ... Temporary failure in name
+#     resolution"), and `|| true` swallows that exactly like it swallows "already exists", leaving
+#     the database never actually created and the mlflow server permanently stuck retrying a doomed
+#     connection. Password "hello" is genuinely hardcoded in tf/postgres.tf, not a placeholder --
+#     same convention as everywhere else in this demo repo (no secrets manager).
+#   - Artifact store: minio, bucket "mlflow-artifacts" (separate from the "demo-test-bucket" that
+#     model_upload's own boto3 client uses for the served model.pkl -- mlflow manages this bucket's
+#     contents itself). The create-artifact-bucket initContainer creates it before mlflow server
+#     starts, since mlflow's s3 artifact store doesn't create its own bucket.
+# The image is built locally from mlflow/Dockerfile (see scripts/deploy.sh) -- the official
+# ghcr.io/mlflow/mlflow image has no psycopg2/boto3, so it can't talk to either of these as-is.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow-deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mlflow
+  template:
+    metadata:
+      labels:
+        app: mlflow
+    spec:
+      initContainers:
+      - name: create-mlflow-db
+        image: registry-1.docker.io/bitnami/postgresql:latest
+        env:
+        - name: PGPASSWORD
+          value: hello
+        command:
+          - sh
+          - -c
+          - |
+            for i in $(seq 1 30); do
+              OUTPUT=$(createdb -h psql-postgresql.default.svc.cluster.local -U postgres mlflow 2>&1)
+              RC=$?
+              if [ $RC -eq 0 ]; then
+                echo "mlflow database created."
+                exit 0
+              fi
+              if echo "$OUTPUT" | grep -q "already exists"; then
+                echo "mlflow database already exists."
+                exit 0
+              fi
+              echo "createdb attempt $i failed, retrying in 2s: $OUTPUT"
+              sleep 2
+            done
+            echo "createdb never succeeded after 30 attempts" >&2
+            exit 1
+      - name: create-artifact-bucket
+        image: minio/mc
+        command:
+          - sh
+          - -c
+          - |
+            mc alias set myminio http://minio:9000 test-access-key test-secret-key &&
+            mc mb --ignore-existing myminio/mlflow-artifacts
+      containers:
+      - name: mlflow
+        image: mlflow-server
+        imagePullPolicy: Never
+        # The base image has no ENTRYPOINT (just a bare `python3` default CMD) -- confirmed live
+        # that supplying only `args` makes k8s treat "server" itself as the executable and fail
+        # with "exec: server: executable file not found in $PATH". `command` is required.
+        command:
+          - mlflow
+        args:
+          - server
+          - --host=0.0.0.0
+          - --port=5000
+          - --backend-store-uri=postgresql://postgres:hello@psql-postgresql.default.svc.cluster.local:5432/mlflow
+          - --default-artifact-root=s3://mlflow-artifacts/
+          - --serve-artifacts
+          # mlflow 3.x's default DNS-rebinding-protection middleware only allows "localhost" and
+          # private IPs by Host header -- confirmed live that modelflow-step's requests via
+          # mlflow.default.svc.cluster.local get rejected with "403 Invalid Host header - possible
+          # DNS rebinding attack detected", failing training. "*" is mlflow's own documented escape
+          # hatch (`mlflow server --help`) for exactly this; fine for a local, single-tenant demo
+          # cluster (matches the rest of this repo's security posture -- plaintext demo creds
+          # throughout, no secrets manager).
+          - --allowed-hosts=*
+        env:
+        - name: MLFLOW_S3_ENDPOINT_URL
+          value: http://minio:9000
+        - name: AWS_ACCESS_KEY_ID
+          value: test-access-key
+        - name: AWS_SECRET_ACCESS_KEY
+          value: test-secret-key
+        ports:
+        - containerPort: 5000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+spec:
+  selector:
+    app: mlflow
+  ports:
+  - port: 5000
+    targetPort: 5000

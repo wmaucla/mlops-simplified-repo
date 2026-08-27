@@ -30,7 +30,7 @@ See [AGENT.md](AGENT.md) for a deeper breakdown of what changed and why, includi
 2. Deploying postgres DB as a datastore via terraform
 3. Metaflow flows run as a formalized Argo Workflow (`argo submit`), not raw `kubectl apply`
 4. Feast for feature store implementation
-5. Mlflow for model registry
+5. MLflow tracking server (with UI) for run tracking + model registry -- not just the library used against a local `mlruns` dir, an actual deployed server backed by postgres + minio
 6. Native Kubernetes `Deployment`/`Service` for model serving (no Seldon, no service mesh)
 7. ArgoCD for GitOps-managed, manually-triggered deployment of the serving layer
 
@@ -45,8 +45,10 @@ Note that Kafka is not shown (yet) in this example.
 ```
 .
 ├── app/               application code: metaflow flows, feast defs, the native inference server
-├── tf/                terraform: postgres, minio, prometheus/grafana, argocd, argo-workflows
+├── mlflow/            Dockerfile for the mlflow tracking-server image (adds psycopg2+boto3)
+├── tf/                terraform: postgres, minio, mlflow, prometheus/grafana, argocd, argo-workflows
 ├── k8s/               steady-state serving manifests -- GitOps-managed by ArgoCD, manual sync only
+│                        (also includes mlflow.yaml -- infra, but applied the same k8s-manifest way)
 ├── jobs/archive/       ARCHIVED one-off metaflow pod manifests -- superseded by argo-workflows/
 ├── argocd/             ArgoCD Application definition (manual-sync-only)
 ├── argo-workflows/     the active Argo WorkflowTemplate (training only, no auto-deploy) + UI RBAC
@@ -79,7 +81,7 @@ Note that Kafka is not shown (yet) in this example.
 
 ### The fast path
 
-`scripts/end_to_end_pipeline.sh` is purely self-contained -- it runs the whole thing, no separate terminals or manual steps required. It tears down/recreates minikube, applies terraform, patches the postgres IP/password into `feature_store.yaml`, builds the image, submits the training pipeline as an Argo Workflow and waits for it to genuinely finish, sets up `argocd` CLI access itself (port-forward + login), triggers the ArgoCD deploy (`argocd app sync mlops-model-serving --local ./k8s`), and then waits for `model-server` to actually become available and samples it. The polling interval in that last wait tightens over time -- 60s for the first 3 minutes, 30s for the next 2, then 10s -- as a safety net in case the rollout is slow, though the sync itself is normally near-instant. Run it from the repo root:
+`scripts/end_to_end_pipeline.sh` is purely self-contained -- it runs the whole thing, no separate terminals or manual steps required. It tears down/recreates minikube, applies terraform, patches the postgres IP/password into `feature_store.yaml`, builds the pipeline and mlflow-server images, waits for the mlflow tracking server to come up, submits the training pipeline as an Argo Workflow and waits for it to genuinely finish (tracked in mlflow along the way), sets up `argocd` CLI access itself (port-forward + login), triggers the ArgoCD deploy (`argocd app sync mlops-model-serving --local ./k8s`), and then waits for `model-server` to actually become available and samples it. The polling interval in that last wait tightens over time -- 60s for the first 3 minutes, 30s for the next 2, then 10s -- as a safety net in case the rollout is slow, though the sync itself is normally near-instant. Run it from the repo root:
 
 Every run genuinely wipes and rebuilds the cluster from scratch: `minikube delete` destroys everything (postgres/minio data included, none of it is meant to persist across runs), and the script also deletes terraform's own local state file -- terraform state is a file on this machine, not inside the cluster, so it survives `minikube delete` on its own and would otherwise make `terraform apply` compare against stale references to resources that no longer exist anywhere.
 
@@ -87,7 +89,7 @@ Every run genuinely wipes and rebuilds the cluster from scratch: `minikube delet
 ./scripts/end_to_end_pipeline.sh
 ```
 
-If the infra is already up and you just want to (re)run terraform, `scripts/deploy.sh` does infra-setup only (postgres, minio, monitoring, ArgoCD, Argo Workflows) -- no image build, no pipeline, no deploy.
+If the infra is already up and you just want to (re)run terraform, `scripts/deploy.sh` does infra-setup only (postgres, minio, mlflow, monitoring, ArgoCD, Argo Workflows) plus the pipeline/mlflow-server image builds -- no pipeline submission, no deploy.
 
 The rest of this section is the full sequence broken out, for when you want to run/debug it a step at a time.
 
@@ -98,7 +100,7 @@ sudo dockerd        # if docker isn't already running
 minikube start --cpus=4 --memory=16384
 ```
 
-2. **Stand up the infra with terraform** (postgres, minio, prometheus/grafana, ArgoCD, Argo Workflows)
+2. **Stand up the infra with terraform** (postgres, minio, mlflow, prometheus/grafana, ArgoCD, Argo Workflows)
 
 ```bash
 export KUBE_CONFIG_PATH=~/.kube/config
@@ -106,7 +108,7 @@ terraform -chdir=tf init
 terraform -chdir=tf apply
 ```
 
-This takes a while -- it's installing five helm releases plus the ArgoCD `Application` and the Argo `WorkflowTemplate`.
+This takes a while -- it's installing five helm releases plus the ArgoCD `Application`, the Argo `WorkflowTemplate`, and the mlflow `Deployment`/`Service`. mlflow-deployment will sit in `ImagePullBackOff` until step 4 builds its image -- that's expected, not a failure.
 
 3. **Patch in the postgres connection info**
 
@@ -117,14 +119,18 @@ kubectl get pod psql-postgresql-0 -o jsonpath='{.status.podIP}'
 kubectl get secret --namespace default psql-postgresql -o jsonpath="{.data.postgres-password}" | base64 -d
 ```
 
-4. **Build the pipeline image inside minikube's docker daemon**
+4. **Build the pipeline and mlflow-server images inside minikube's docker daemon**
 
 ```bash
 eval $(minikube docker-env)
 docker build -t pipeline .
+docker build -t mlflow-server ./mlflow
+kubectl wait --for=condition=available deployment/mlflow-deployment --timeout=120s
 ```
 
-5. **Run the training pipeline** (dataflow: loads iris into postgres, applies the feast feature view; modelflow: trains, registers with mlflow, uploads `iris-model.pkl` to minio) as a formalized Argo Workflow:
+The mlflow image is a thin layer on the official `ghcr.io/mlflow/mlflow` image adding `psycopg2`/`boto3` -- the base image has neither, so it can't talk to the postgres backend store or the minio (S3) artifact store this repo points it at out of the box (see `mlflow/Dockerfile` and [AGENT.md](AGENT.md)).
+
+5. **Run the training pipeline** (dataflow: loads iris into postgres, applies the feast feature view; modelflow: trains and tracks the run in mlflow, registers the model if accuracy >= 0.95, uploads `iris-model.pkl` to minio) as a formalized Argo Workflow:
 
 ```bash
 argo submit --watch -n argo --from workflowtemplate/mlops-pipeline \
@@ -243,6 +249,22 @@ instead of a confusing `Connection refused` (postgres has no stable in-cluster D
 ```bash
 kubectl get pod psql-postgresql-0 -o jsonpath='{.status.podIP}'
 ```
+
+### Viewing training runs in the MLflow UI
+
+No login required (unlike the two UIs above):
+
+```bash
+kubectl port-forward svc/mlflow 5001:5000
+# open http://localhost:5001
+```
+
+Each training run shows up under the `iris_dataset` experiment with its params/metrics (via
+`mlflow.sklearn.autolog()`) and the `DecisionTreeClassifier` model artifact; runs that hit >= 0.95
+accuracy also get a new version registered under `iris-dataset-model` in the **Models** tab. Run
+history and registered models persist in the same postgres instance dataflow.py/feast use (database
+`mydb`, separate tables) -- they survive an mlflow pod restart, though not a full `minikube delete`
+(nothing in this demo repo is meant to survive that -- see [AGENT.md](AGENT.md)).
 
 ### Ansible (alternative to scripts/deploy.sh + scripts/end_to_end_pipeline.sh)
 

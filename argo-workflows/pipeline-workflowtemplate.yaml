@@ -70,3 +70,19 @@ spec:
           # WorkflowTemplate lives), so it needs the fully-qualified cross-namespace DNS name.
           - name: MINIO_ENDPOINT
             value: "http://minio.default.svc.cluster.local:9000"
+          # Same cross-namespace DNS issue as MINIO_ENDPOINT above -- modelflow.py's own default
+          # (http://mlflow:5000) only resolves within mlflow's own namespace ("default").
+          - name: MLFLOW_TRACKING_URI
+            value: "http://mlflow.default.svc.cluster.local:5000"
+          # mlflow.register_model() (model_registry step) reads/writes the run's artifact directly
+          # against minio via boto3 in *this* pod, not proxied through the mlflow server -- confirmed
+          # live that without these, it fails with botocore.exceptions.NoCredentialsError. Same
+          # values the mlflow server itself uses (see k8s/mlflow.yaml), not modelflow.py's own
+          # separate access_key/secret_key Parameters, which are for the *served* iris-model.pkl in
+          # a different bucket (demo-test-bucket) -- unrelated to mlflow's own artifact store.
+          - name: MLFLOW_S3_ENDPOINT_URL
+            value: "http://minio.default.svc.cluster.local:9000"
+          - name: AWS_ACCESS_KEY_ID
+            value: "test-access-key"
+          - name: AWS_SECRET_ACCESS_KEY
+            value: "test-secret-key"

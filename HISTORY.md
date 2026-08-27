@@ -5,6 +5,68 @@ approaches tried and abandoned, and what live-verification actually involved. No
 repo day to day; read it when you want the full evidence behind a claim in AGENT.md, or when debugging
 something that smells similar to one of these.
 
+## MLflow integration: five real bugs, found only by actually training against it
+
+Adding the mlflow tracking server (`k8s/mlflow.yaml`) looked done after the pod came up healthy and
+answered `curl` -- it took a genuine `argo submit` training run to surface all five of these, each
+only visible once real traffic hit the server from the actual client (the modelflow-step pod), not
+from manual `curl`/`kubectl exec` checks against the server alone:
+
+1. **mlflow 3.x's DNS-rebinding-protection middleware rejects cross-namespace Service DNS by
+   default.** Training failed with `mlflow.exceptions.MlflowException: ... 403 ... Invalid Host
+   header - possible DNS rebinding attack detected` the moment `model_training` called
+   `mlflow.set_experiment()`. The server logs *did* warn about this at startup ("Security middleware
+   enabled with default settings (localhost-only)"), but a manual `kubectl port-forward` + `curl`
+   check didn't catch it -- port-forwarded traffic's `Host` header is `localhost`, which the default
+   allow-list covers; only the real client path (`mlflow.default.svc.cluster.local`, used because the
+   client runs in `argo`, not `default`) triggers the block. Fixed with `--allowed-hosts=*` on the
+   server (mlflow's own documented escape hatch for this, "not recommended for production" per its
+   own `--help` -- acceptable here for a single-tenant local demo cluster).
+2. **Sharing postgres database "mydb" with feast broke training outright, not just mlflow.** The
+   first attempt pointed mlflow's `--backend-store-uri` at the same database dataflow.py/feast
+   already use, reasoning that separate table names wouldn't collide. They don't -- but
+   `dataflow.py`'s `create_db` step does `DROP DATABASE IF EXISTS mydb` on every run to reset it, and
+   postgres refuses to drop a database with open connections: `psycopg2.errors.ObjectInUse: database
+   "mydb" is being accessed by other users` (mlflow's own connection pool). A dedicated `mlflow`
+   database sidesteps this entirely -- and is correct anyway, since sharing would have meant every
+   training run also silently wiped mlflow's own run history.
+2a. **The initial fix for #2 -- a `createdb || true` initContainer -- was itself broken**, found on
+   the very next fresh `minikube start`: the container ran before cluster DNS had fully warmed up,
+   failing with `createdb: error: could not translate host name "psql-postgresql.default.svc.cluster.
+   local" to address: Temporary failure in name resolution`. `|| true` swallowed that exactly like it
+   swallows the harmless "already exists" case, so the pod reported healthy while the database was
+   never actually created -- mlflow then sat retrying a doomed connection forever
+   (`FATAL: database "mlflow" does not exist`), and any training run submitted in that window failed.
+   This one was live and user-facing: a real training run was mid-flight against a freshly booted
+   cluster when it hit exactly this. Fixed by replacing `|| true` with a bounded retry loop (30
+   attempts, 2s apart) that only exits 0 on genuine success or a confirmed "already exists", and
+   exits 1 (visibly failing pod init, not a silent no-op) if it never manages either.
+3. **The base `ghcr.io/mlflow/mlflow` image has no `ENTRYPOINT`.** Supplying only `args: [server,
+   ...]` in the Deployment made Kubernetes treat the literal string `"server"` as the executable
+   (`exec: server: executable file not found in $PATH`, exit 127) -- `command: [mlflow]` has to be
+   set explicitly.
+4. **Artifact operations (`mlflow.register_model()`, autologging) run S3 calls from the *client*, not
+   proxied through the tracking server**, even with `--serve-artifacts` enabled server-side (that flag
+   only matters if the run's artifact root uses the `mlflow-artifacts:/` scheme; this repo's
+   `--default-artifact-root=s3://mlflow-artifacts/` doesn't). `model_registry` failed with
+   `botocore.exceptions.NoCredentialsError: Unable to locate credentials` because the modelflow-step
+   container had `MLFLOW_TRACKING_URI` set but no `MLFLOW_S3_ENDPOINT_URL`/`AWS_ACCESS_KEY_ID`/
+   `AWS_SECRET_ACCESS_KEY` -- those need to be on the *client* pod, matching what the server itself
+   uses, not just the server.
+
+Also found in the same debugging pass, unrelated to mlflow specifically but only surfaced by a
+genuinely failed training run (every prior run in this repo's history had happened to succeed, so
+this path had never actually been exercised before): **`argo submit --watch`'s own exit code is not
+reliable for detecting a failed workflow.** Confirmed live with a deliberately-broken submission --
+the workflow's final phase was `Failed`, but `argo submit --watch` still returned exit code `0`. Any
+script trusting `if ! argo submit --watch ...; then exit 1; fi` (as `scripts/end_to_end_pipeline.sh`
+and the ansible `pipeline`-tagged task both did) would silently fall through to deploying/sampling
+after a training failure instead of stopping. Fixed in both places the same way: submit with a
+deterministic `--name`, then separately check the real phase afterward --
+`kubectl get workflow -n argo "$NAME" -o jsonpath='{.status.phase}'` for the shell scripts,
+`kubernetes.core.k8s_info` + `failed_when` for ansible -- rather than trusting the CLI's own exit
+code.
+
 ## Abandoned approach: bridging the repo into the cluster via `minikube mount`
 
 An earlier version of this repo made `argocd/application.yaml`'s `repoURL` a `file://` path inside the

@@ -51,6 +51,12 @@ class ModelPipelineFlow(FlowSpec):
         default="test-secret-key",
     )
 
+    mlflow_tracking_uri = Parameter(
+        "mlflow_tracking_uri",
+        help="MLflow tracking server URI",
+        default=os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"),
+    )
+
     @step
     def start(self):
         """
@@ -102,6 +108,8 @@ class ModelPipelineFlow(FlowSpec):
         Data extraction
         """
 
+        mlflow.set_tracking_uri(self.mlflow_tracking_uri)
+
         mlflow_experiment_name = "iris_dataset"
         mlflow.set_experiment(mlflow_experiment_name)
         mlflow.sklearn.autolog()
@@ -135,6 +143,10 @@ class ModelPipelineFlow(FlowSpec):
         Model registry
         """
 
+        # Each @step runs as its own subprocess, so the tracking URI set in model_training doesn't
+        # carry over -- register_model needs to know which server to talk to here too.
+        mlflow.set_tracking_uri(self.mlflow_tracking_uri)
+
         model_uri = "runs:/{}/model".format(self.run.info.run_id)
 
         model_registry_information = {"registry": False, "create_deploy": False}
@@ -155,6 +167,10 @@ class ModelPipelineFlow(FlowSpec):
     @step
     def model_upload(self):
         if self.create_deploy:
+            # Same subprocess-isolation reason as model_registry -- download_artifacts below needs
+            # the tracking URI to resolve self.mv.source (a "models:/..." URI).
+            mlflow.set_tracking_uri(self.mlflow_tracking_uri)
+
             s3 = boto3.client(
                 "s3",
                 endpoint_url=self.endpoint_url,

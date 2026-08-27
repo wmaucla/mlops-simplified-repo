@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>mlops-simplified-workflow</title>
+<style>
+:root{
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "SF Mono", Menlo, Monaco, Consolas, ui-monospace, monospace;
+  --bg:#0B1220; --panel:#0F172A; --panel2:#111C33;
+  --ink:#F1F5F9; --ink-dim:#94A3B8; --ink-mute:#64748B;
+  --line:#243044;
+  --blue:#60A5FA; --blue-dim:rgba(96,165,250,.10);
+  --slate:#94A3B8; --slate-dim:rgba(148,163,184,.09);
+  --green:#4ADE80; --green-dim:rgba(74,222,128,.10);
+  --amber:#FBBF24; --amber-dim:rgba(251,191,36,.12);
+  --red:#F87171; --red-dim:rgba(248,113,113,.10);
+}
+*{box-sizing:border-box;}
+html{scroll-behavior:smooth;}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:var(--font);-webkit-font-smoothing:antialiased;}
+::selection{background:rgba(96,165,250,.35);}
+
+.top-progress{position:fixed;top:0;left:0;height:3px;width:0%;
+  background:linear-gradient(90deg,var(--blue),var(--green));z-index:80;}
+
+/* ── hero ── */
+.intro{min-height:100vh;height:100vh;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;text-align:center;padding:6vh 6vw;
+  background:radial-gradient(ellipse at 50% 20%, rgba(96,165,250,.10), transparent 60%);}
+.intro .eyebrow{font-size:clamp(12px,1vw,17px);font-weight:700;letter-spacing:.24em;
+  text-transform:uppercase;color:var(--blue);margin-bottom:18px;}
+.intro h1{font-size:clamp(38px,6vw,104px);font-weight:800;letter-spacing:-.02em;
+  line-height:1.03;margin:0 0 20px;}
+.intro p{font-size:clamp(15px,1.4vw,23px);color:var(--ink-dim);max-width:640px;
+  line-height:1.55;margin:0;}
+.mono-inline{font-family:var(--mono);color:var(--ink);}
+.scroll-cue{margin-top:44px;font-size:12px;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--ink-mute);animation:bob 1.8s ease-in-out infinite;}
+@keyframes bob{0%,100%{transform:translateY(0);}50%{transform:translateY(8px);}}
+
+/* ── generic section ── */
+.section{max-width:1180px;margin:0 auto;padding:14vh 6vw 10vh;}
+.section .eyebrow{font-size:clamp(11px,0.85vw,15px);font-weight:700;letter-spacing:.2em;
+  text-transform:uppercase;color:var(--blue);margin-bottom:14px;}
+.section h2{font-size:clamp(26px,3vw,52px);font-weight:800;letter-spacing:-.01em;
+  margin:0 0 16px;line-height:1.12;max-width:22em;}
+.section .lede{font-size:clamp(14px,1.15vw,20px);color:var(--ink-dim);max-width:44em;
+  line-height:1.55;margin:0 0 clamp(22px,3vw,44px);}
+
+/* ── reveal mechanic ── */
+.reveal{opacity:0;transform:translateY(18px);
+  transition:opacity .6s ease, transform .6s ease;
+  transition-delay:calc(var(--i,0) * 90ms);}
+.reveal.show{opacity:1;transform:translateY(0);}
+
+/* ── rows ── */
+.rows{display:flex;flex-direction:column;gap:12px;}
+.row{display:flex;align-items:center;gap:14px;padding:14px 20px;border-radius:10px;
+  background:var(--panel);border:1px solid var(--line);}
+.row .pill{flex:none;font-weight:800;font-size:clamp(12px,0.95vw,17px);
+  padding:5px 14px;border-radius:999px;white-space:nowrap;}
+.row .desc{font-size:clamp(13px,1.02vw,18px);color:var(--ink-dim);line-height:1.4;}
+.pill.p-blue{background:var(--blue-dim);color:var(--blue);}
+.pill.p-slate{background:var(--slate-dim);color:var(--slate);}
+.pill.p-green{background:var(--green-dim);color:var(--green);}
+.pill.p-amber{background:var(--amber-dim);color:var(--amber);}
+.pill.p-red{background:var(--red-dim);color:var(--red);}
+
+/* ── icons (single-stroke line-art, shared sprite defined in #archSvg) ── */
+.ic{fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}
+.ic-fill{fill:currentColor;stroke:none;}
+.ic-row{width:24px;height:24px;flex:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;fill:none;}
+.ic-row.c-red{color:var(--red);} .ic-row.c-amber{color:var(--amber);}
+.ic-row.c-blue{color:var(--blue);} .ic-row.c-slate{color:var(--slate);}
+.ic-row.c-green{color:var(--green);}
+.ic-row{stroke:currentColor;}
+
+/* ── ref badges ── */
+.ref{display:inline-block;margin-left:8px;font-size:.68em;font-weight:800;color:var(--blue);
+  background:var(--blue-dim);border:1px solid rgba(96,165,250,.3);border-radius:5px;
+  padding:1px 8px;vertical-align:middle;cursor:pointer;}
+.ref:hover{background:rgba(96,165,250,.22);}
+
+/* ── cards ── */
+.cards3{display:flex;gap:20px;flex-wrap:wrap;}
+.card{flex:1;min-width:220px;background:var(--panel);border:1px solid var(--line);
+  border-radius:12px;padding:clamp(16px,1.8vw,28px);border-top:4px solid var(--slate);}
+.card.c-slate{border-top-color:var(--slate);}
+.card.c-green{border-top-color:var(--green);}
+.card.c-blue{border-top-color:var(--blue);}
+.card-top{display:flex;align-items:center;gap:12px;margin-bottom:10px;}
+.card-top .ic-card{width:28px;height:28px;flex:none;stroke-width:1.5;stroke-linecap:round;
+  stroke-linejoin:round;fill:none;}
+.card.c-slate .ic-card{stroke:var(--slate);color:var(--slate);}
+.card.c-green .ic-card{stroke:var(--green);color:var(--green);}
+.card.c-blue .ic-card{stroke:var(--blue);color:var(--blue);}
+.card .num{font-size:clamp(20px,1.8vw,32px);font-weight:800;color:var(--line);}
+.card h3{margin:0 0 8px;font-size:clamp(15px,1.3vw,23px);font-weight:800;}
+.card p{margin:0;font-size:clamp(13px,1.05vw,18px);color:var(--ink-dim);line-height:1.5;}
+
+/* ── two-column compare ── */
+.compare{display:flex;gap:20px;flex-wrap:wrap;}
+.compare .col{flex:1;min-width:260px;background:var(--panel);border:1px solid var(--line);
+  border-radius:12px;padding:clamp(16px,1.8vw,26px);}
+.compare .col.right{background:var(--green-dim);border-color:rgba(74,222,128,.25);}
+.compare .col h3{margin:0 0 14px;font-size:clamp(13px,1.05vw,19px);font-weight:800;
+  letter-spacing:.03em;}
+.compare .col.left h3{color:var(--ink-dim);}
+.compare .col.right h3{color:var(--green);}
+.compare ul{margin:0;padding-left:1.15em;display:flex;flex-direction:column;gap:10px;}
+.compare li{font-size:clamp(13px,1.02vw,18px);color:var(--ink-dim);line-height:1.5;}
+.ask{margin-top:22px;padding:14px 20px;background:var(--blue-dim);border-left:4px solid var(--blue);
+  border-radius:0 8px 8px 0;font-size:clamp(13px,1vw,18px);color:#DBEAFE;}
+.ask b{color:#fff;}
+
+/* ── architecture scene ── */
+.scene{display:grid;grid-template-columns:minmax(0,0.85fr) minmax(0,1.35fr);
+  max-width:1600px;margin:0 auto;}
+.prose{padding:0 3vw 0 6vw;}
+.step{min-height:78vh;display:flex;flex-direction:column;justify-content:center;
+  padding:6vh 0;opacity:.3;transition:opacity .4s ease;}
+.step.on{opacity:1;}
+.step .step-eyebrow{font-size:11px;font-weight:800;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--blue);margin-bottom:10px;}
+.step h3{margin:0 0 10px;font-size:clamp(19px,1.9vw,32px);font-weight:800;}
+.step p{margin:0;font-size:clamp(13.5px,1.05vw,19px);color:var(--ink-dim);
+  line-height:1.55;max-width:36em;}
+.sticky{position:sticky;top:0;height:100vh;display:flex;align-items:center;
+  justify-content:center;padding:3vh 2vw;}
+.diagram-wrap{background:var(--panel);border:1px solid var(--line);border-radius:16px;
+  padding:16px;width:100%;height:100%;display:flex;flex-direction:column;min-height:0;}
+.diagram-wrap svg{width:100%;flex:1;min-height:0;display:block;}
+.legend{display:flex;flex-wrap:wrap;flex:none;gap:14px;justify-content:center;margin-bottom:12px;}
+.lg{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--ink-dim);font-weight:600;}
+.sw{width:18px;height:11px;border-radius:4px;flex:none;}
+.sw.d-blue{border:2px solid var(--blue);background:var(--blue-dim);}
+.sw.d-slate{border:2px solid var(--slate);background:var(--slate-dim);}
+.sw.d-green{border:2px solid var(--green);background:var(--green-dim);}
+.sw.d-async{border:0;border-top:2px dashed var(--ink-mute);background:transparent;}
+.sw.d-gate{border:0;border-top:2px dashed var(--amber);background:transparent;}
+
+/* arch svg reveal */
+#archSvg [data-key]{opacity:0;transition:opacity .55s ease;}
+#archSvg [data-key].show{opacity:1;}
+#archSvg .hi rect.box{stroke:var(--amber) !important;
+  filter:drop-shadow(0 0 6px rgba(251,191,36,.5));}
+
+@media (max-width:900px){
+  .scene{grid-template-columns:1fr;}
+  .sticky{position:relative;height:52vh;top:auto;}
+  .step{min-height:auto;padding:5vh 0;}
+}
+
+/* ── appendix ── */
+.divider{min-height:52vh;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;text-align:center;
+  background:linear-gradient(180deg,var(--bg) 0%,#08101E 100%);
+  border-top:1px solid var(--line);border-bottom:1px solid var(--line);}
+.divider .eyebrow{color:var(--green);font-size:clamp(11px,0.9vw,16px);font-weight:700;
+  letter-spacing:.22em;text-transform:uppercase;margin-bottom:16px;}
+.divider h2{font-size:clamp(40px,5.5vw,96px);font-weight:800;margin:0;letter-spacing:-.02em;}
+.divider p{color:var(--ink-dim);font-size:clamp(13px,1vw,18px);margin-top:14px;}
+
+.apx-tag{font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--green);margin-bottom:10px;}
+
+table.apx{width:100%;border-collapse:collapse;font-size:clamp(11.5px,0.95vw,16px);}
+table.apx th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.06em;
+  color:var(--ink-mute);background:rgba(255,255,255,.03);padding:8px 10px;
+  border-bottom:1px solid var(--line);}
+table.apx td{padding:8px 10px;border-bottom:1px solid var(--line);color:var(--ink-dim);
+  vertical-align:top;}
+table.apx tr:nth-child(even) td{background:rgba(255,255,255,.015);}
+table.apx td.mono{font-family:var(--mono);font-size:.92em;color:var(--ink);}
+table.apx td.num{font-variant-numeric:tabular-nums;text-align:right;}
+
+.gate-callout{display:flex;align-items:center;gap:14px;background:var(--amber-dim);
+  border:1px solid rgba(251,191,36,.3);border-left:4px solid var(--amber);
+  border-radius:0 8px 8px 0;padding:14px 20px;margin-top:16px;}
+.gate-callout .big{font-size:clamp(20px,2vw,32px);font-weight:800;color:var(--amber);
+  font-variant-numeric:tabular-nums;}
+.gate-callout .txt{font-size:clamp(12px,0.95vw,16px);color:#FDE68A;}
+
+.code-block{background:#060B14;color:#CBD5E1;border-radius:8px;padding:14px;
+  font-family:var(--mono);font-size:clamp(10.5px,0.82vw,13.5px);line-height:1.6;
+  overflow-x:auto;white-space:pre;border:1px solid var(--line);}
+
+.split{display:flex;gap:20px;flex-wrap:wrap;}
+.split .p{flex:1;min-width:260px;display:flex;flex-direction:column;gap:10px;}
+.panel-title{font-weight:800;font-size:13px;letter-spacing:.03em;padding:7px 12px;
+  border-radius:6px;}
+.panel-title.blue{background:var(--blue-dim);color:var(--blue);}
+.panel-title.green{background:var(--green-dim);color:var(--green);}
+.callout{padding:12px 16px;border-radius:8px;font-size:clamp(12px,0.95vw,16px);line-height:1.5;}
+.callout.blue{background:var(--blue-dim);border:1px solid rgba(96,165,250,.25);color:#BFDBFE;}
+.callout.green{background:var(--green-dim);border:1px solid rgba(74,222,128,.25);color:#BBF7D0;}
+
+.src{font-size:11px;color:var(--ink-mute);margin-top:14px;}
+.apx-link{border-bottom:1.5px dotted currentColor;cursor:pointer;}
+.apx-link:hover{color:var(--blue);}
+
+footer.close{text-align:center;padding:10vh 6vw 8vh;color:var(--ink-mute);font-size:13px;}
+footer.close a{color:var(--ink-dim);}
+</style>
+</head>
+<body>
+
+<div class="top-progress" id="topProgress"></div>
+
+<!-- ══════════════════════ HERO ══════════════════════ -->
+<section class="intro">
+  <div class="eyebrow">Reference architecture</div>
+  <h1>mlops-simplified-workflow</h1>
+  <p>A self-contained MLOps lifecycle, proven end to end before it costs a cloud dollar.</p>
+  <div class="scroll-cue">Scroll &darr;</div>
+</section>
+
+<!-- ══════════════════════ PROBLEM ══════════════════════ -->
+<section class="section" id="problem">
+  <div class="eyebrow">The problem</div>
+  <h2>MLOps decisions get made on slideware</h2>
+  <p class="lede">Teams pick a stack from pitches, then find out if it fits together only after months of integration.</p>
+  <div class="rows">
+    <div class="row reveal" style="--i:0"><svg class="ic-row c-red" viewBox="0 0 20 20"><use href="#ic-warn"/></svg><span class="pill p-red">Untested on paper</span><span class="desc">Compared in slides, not against a working system.</span></div>
+    <div class="row reveal" style="--i:1"><svg class="ic-row c-amber" viewBox="0 0 20 20"><use href="#ic-link-broken"/></svg><span class="pill p-amber">Integration risk hides late</span><span class="desc">Compatibility gaps surface only once you're building on them.</span></div>
+    <div class="row reveal" style="--i:2"><svg class="ic-row c-amber" viewBox="0 0 20 20"><use href="#ic-clock"/></svg><span class="pill p-amber">Re-platforming is expensive</span><span class="desc">A late mismatch costs months, not days.</span></div>
+  </div>
+</section>
+
+<!-- ══════════════════════ WHAT WE BUILT ══════════════════════ -->
+<section class="section" id="built">
+  <div class="eyebrow">What we built</div>
+  <h2>A self-contained reference stack, local-dev ready, zero cloud spend</h2>
+  <p class="lede">A local Kubernetes environment running the full MLOps lifecycle &mdash; proof before cloud budget. Full version matrix<span class="ref" data-jump="apx-a1">A1</span></p>
+  <div class="rows">
+    <div class="row reveal" style="--i:0"><svg class="ic-row c-blue" viewBox="0 0 20 20"><use href="#ic-cube"/></svg><span class="pill p-blue">Kubernetes</span><span class="desc">Mirrors production, without the production bill.</span></div>
+    <div class="row reveal" style="--i:1"><svg class="ic-row c-blue" viewBox="0 0 20 20"><use href="#ic-layers"/></svg><span class="pill p-blue">Terraform</span><span class="desc">Every piece of infrastructure, defined as code.</span></div>
+    <div class="row reveal" style="--i:2"><svg class="ic-row c-slate" viewBox="0 0 20 20"><use href="#ic-dag"/></svg><span class="pill p-slate">Argo Workflows</span><span class="desc">Runs the training DAG as a real, watchable workflow.</span></div>
+    <div class="row reveal" style="--i:3"><svg class="ic-row c-slate" viewBox="0 0 20 20"><use href="#ic-grid"/></svg><span class="pill p-slate">Feast</span><span class="desc">A governed feature store, not spreadsheets.</span></div>
+    <div class="row reveal" style="--i:4"><svg class="ic-row c-green" viewBox="0 0 20 20"><use href="#ic-flask"/></svg><span class="pill p-green">MLflow</span><span class="desc">Tracks every model version and its metrics.</span></div>
+    <div class="row reveal" style="--i:5"><svg class="ic-row c-amber" viewBox="0 0 20 20"><use href="#ic-gitops"/></svg><span class="pill p-amber">ArgoCD</span><span class="desc">Gates every deploy &mdash; nothing ships by accident.</span></div>
+  </div>
+</section>
+
+<!-- ══════════════════════ ARCHITECTURE (stepped scrollytelling) ══════════════════════ -->
+<section class="scene" id="architecture">
+  <div class="prose">
+    <div class="step" data-step="0">
+      <div class="step-eyebrow">Architecture</div>
+      <h3>How the pieces connect</h3>
+      <p>One workflow trains, one deliberate sync deploys. Scroll to watch it come together.</p>
+    </div>
+    <div class="step" data-step="1">
+      <div class="step-eyebrow">01 &middot; Run everything</div>
+      <h3>Argo Workflows orchestrates the DAG</h3>
+      <p>Argo Workflows schedules the training DAG on a cluster Terraform stands up as code.</p>
+    </div>
+    <div class="step" data-step="2">
+      <div class="step-eyebrow">02 &middot; Data, versioned</div>
+      <h3>Postgres feeds a governed feature store</h3>
+      <p>Postgres lands the data; Feast versions it into governed features.</p>
+    </div>
+    <div class="step" data-step="3">
+      <div class="step-eyebrow">03 &middot; Train &amp; store</div>
+      <h3>A model trains and clears a quality bar</h3>
+      <p>Only a model clearing 95% accuracy reaches MLflow and a Minio bucket.</p>
+    </div>
+    <div class="step" data-step="4">
+      <div class="step-eyebrow">04 &middot; Deploy is a decision</div>
+      <h3>ArgoCD gates the rollout</h3>
+      <p>A trained model doesn't deploy itself &mdash; ArgoCD syncs it only when told to.</p>
+    </div>
+    <div class="step" data-step="5">
+      <div class="step-eyebrow">05 &middot; Watched, not gated</div>
+      <h3>Observability sits off to the side</h3>
+      <p>Prometheus and Grafana watch from the side, off the request path.</p>
+    </div>
+  </div>
+
+  <div class="sticky">
+    <div class="diagram-wrap">
+      <div class="legend">
+        <div class="lg"><span class="sw d-blue"></span>infrastructure</div>
+        <div class="lg"><span class="sw d-slate"></span>data &amp; features</div>
+        <div class="lg"><span class="sw d-green"></span>model &amp; serving</div>
+        <div class="lg"><span class="sw d-gate"></span>manual gate &middot; ArgoCD</div>
+        <div class="lg"><span class="sw d-async"></span>observability &middot; async</div>
+      </div>
+      <svg id="archSvg" viewBox="0 0 760 660" preserveAspectRatio="xMidYMid meet" role="img"
+           aria-label="Architecture diagram, three tiers top to bottom. Infrastructure tier: Kubernetes, Terraform, and Argo Workflows. An arrow runs down into the Data and Features tier: Postgres feeding Feast. Another arrow continues down into the Model and Serving tier: MLflow, which uploads its model artifact to Minio. An amber dashed connector, labeled as a manual ArgoCD sync, leads from Minio to a native Kubernetes Model Server. A grey dashed arrow branches off the Model Server down to a Prometheus and Grafana node, marked asynchronous and off the request path.">
+        <defs>
+          <marker id="a-g" markerWidth="8" markerHeight="8" refX="6.2" refY="4" orient="auto">
+            <path d="M0.5,1 L6.5,4 L0.5,7" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+          <marker id="a-amber" markerWidth="8" markerHeight="8" refX="6.2" refY="4" orient="auto">
+            <path d="M0.5,1 L6.5,4 L0.5,7" fill="none" stroke="#FBBF24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+
+          <!-- shared icon sprite, referenced from here and from plain HTML <use> elsewhere on the page -->
+          <symbol id="ic-cube" viewBox="0 0 20 20">
+            <polygon points="10,1 18,5.5 18,14.5 10,19 2,14.5 2,5.5"/>
+            <line x1="10" y1="1" x2="10" y2="10"/><line x1="2" y1="5.5" x2="10" y2="10"/><line x1="18" y1="5.5" x2="10" y2="10"/>
+          </symbol>
+          <symbol id="ic-layers" viewBox="0 0 20 20">
+            <path d="M10 2 L18 6.5 L10 11 L2 6.5 Z"/>
+            <path d="M2 10.5 L10 15 L18 10.5"/><path d="M2 14.5 L10 19 L18 14.5"/>
+          </symbol>
+          <symbol id="ic-dag" viewBox="0 0 20 20">
+            <circle cx="4" cy="10" r="2"/><line x1="6" y1="10" x2="13" y2="4"/><circle cx="15" cy="4" r="2"/>
+            <line x1="6" y1="10" x2="13" y2="16"/><circle cx="15" cy="16" r="2"/>
+          </symbol>
+          <symbol id="ic-grid" viewBox="0 0 20 20">
+            <rect x="2" y="2" width="7" height="7"/><rect x="11" y="2" width="7" height="7"/>
+            <rect x="2" y="11" width="7" height="7"/><rect x="11" y="11" width="7" height="7"/>
+          </symbol>
+          <symbol id="ic-flask" viewBox="0 0 20 20">
+            <path d="M8 2 H12 V8 L17 18 H3 L8 8 Z"/><line x1="7" y1="2" x2="13" y2="2"/><line x1="6.5" y1="13" x2="13.5" y2="13"/>
+          </symbol>
+          <symbol id="ic-bucket" viewBox="0 0 20 20">
+            <path d="M3 5 H17 L15 17 H5 Z"/><line x1="3" y1="5" x2="17" y2="5"/>
+          </symbol>
+          <symbol id="ic-server" viewBox="0 0 20 20">
+            <rect x="3" y="3" width="14" height="6" rx="1.2"/><rect x="3" y="11" width="14" height="6" rx="1.2"/>
+            <circle class="ic-fill" cx="6" cy="6" r="0.9"/><circle class="ic-fill" cx="6" cy="14" r="0.9"/>
+            <line x1="9" y1="6" x2="14" y2="6"/><line x1="9" y1="14" x2="14" y2="14"/>
+          </symbol>
+          <symbol id="ic-gauge" viewBox="0 0 20 20">
+            <path d="M3 15 A7 7 0 0 1 17 15"/><line x1="10" y1="15" x2="14" y2="7.5"/><circle class="ic-fill" cx="10" cy="15" r="1.1"/>
+          </symbol>
+          <symbol id="ic-cylinder" viewBox="0 0 20 20">
+            <ellipse cx="10" cy="4" rx="7" ry="2.4"/>
+            <path d="M3 4v6c0 1.3 3.1 2.4 7 2.4s7-1.1 7-2.4V4"/><path d="M3 10v6c0 1.3 3.1 2.4 7 2.4s7-1.1 7-2.4v-6"/>
+          </symbol>
+          <symbol id="ic-gitops" viewBox="0 0 20 20">
+            <path d="M4.5 10a5.5 5.5 0 0 1 9-4.2"/><path d="M13.5 3.5 L13.5 6.5 L10.5 6.5"/>
+            <path d="M15.5 10a5.5 5.5 0 0 1-9 4.2"/><path d="M6.5 16.5 L6.5 13.5 L9.5 13.5"/>
+          </symbol>
+          <symbol id="ic-warn" viewBox="0 0 20 20">
+            <path d="M10 2.5 L18.5 17 H1.5 Z"/><line x1="10" y1="8" x2="10" y2="12.5"/><circle class="ic-fill" cx="10" cy="15" r="0.9"/>
+          </symbol>
+          <symbol id="ic-link-broken" viewBox="0 0 20 20">
+            <rect x="1.5" y="10.5" width="6" height="3.4" rx="1.7"/><rect x="11" y="6" width="6" height="3.4" rx="1.7"/>
+            <circle class="ic-fill" cx="9.5" cy="9.5" r="0.8"/>
+          </symbol>
+          <symbol id="ic-clock" viewBox="0 0 20 20">
+            <circle cx="10" cy="10" r="8"/><line x1="10" y1="10" x2="10" y2="5.5"/><line x1="10" y1="10" x2="13.5" y2="12"/>
+          </symbol>
+          <symbol id="ic-shield-check" viewBox="0 0 20 20">
+            <path d="M10 2 L17 5 V10 C17 14.5 14 17.5 10 19 C6 17.5 3 14.5 3 10 V5 Z"/><path d="M6.5 10 L9 12.5 L14 7"/>
+          </symbol>
+          <symbol id="ic-split" viewBox="0 0 20 20">
+            <path d="M10 2 V8"/><path d="M10 8 L4 18"/><path d="M10 8 L16 18"/><circle class="ic-fill" cx="10" cy="8" r="1"/>
+          </symbol>
+        </defs>
+
+        <!-- ── edges (behind nodes) ── -->
+        <line data-key="edgeInfraData" x1="380" y1="144" x2="380" y2="250" stroke="rgba(255,255,255,.4)" stroke-width="1.6" stroke-linecap="round" marker-end="url(#a-g)"/>
+        <line data-key="edgeDataModel" x1="380" y1="318" x2="380" y2="424" stroke="rgba(255,255,255,.4)" stroke-width="1.6" stroke-linecap="round" marker-end="url(#a-g)"/>
+        <line data-key="edgePostgresFeast" x1="368" y1="286" x2="389" y2="286" stroke="rgba(255,255,255,.4)" stroke-width="1.6" stroke-linecap="round" marker-end="url(#a-g)"/>
+        <line data-key="edgeMlflowMinio" x1="250" y1="460" x2="271" y2="460" stroke="rgba(255,255,255,.4)" stroke-width="1.6" stroke-linecap="round" marker-end="url(#a-g)"/>
+        <g data-key="edgeGate">
+          <line x1="485" y1="460" x2="506" y2="460" stroke="#FBBF24" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round" marker-end="url(#a-amber)"/>
+          <text x="497" y="510" text-anchor="middle" font-size="9" font-weight="700" fill="#FBBF24">ArgoCD &middot; manual sync</text>
+        </g>
+        <path data-key="edgeServerMon" d="M 615 492 L 615 527 L 380 527 L 380 558" fill="none" stroke="rgba(255,255,255,.4)" stroke-width="1.6" stroke-dasharray="5 4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-g)"/>
+
+        <!-- ══ TIER 1 · INFRASTRUCTURE ══ -->
+        <rect data-key="bandInfra" x="20" y="40" width="720" height="134" rx="16" fill="rgba(96,165,250,0.045)" stroke="#60A5FA" stroke-width="1.3" opacity="0.85"/>
+        <rect data-key="bandInfra" x="38" y="30" width="132" height="20" rx="6" fill="#0F172A"/>
+        <text data-key="bandInfra" x="46" y="44" font-size="10" font-weight="800" letter-spacing="0.1em" fill="#60A5FA">INFRASTRUCTURE</text>
+
+        <g data-key="k8s">
+          <rect class="box" x="40" y="80" width="210" height="64" rx="18" fill="rgba(96,165,250,0.08)" stroke="#60A5FA" stroke-width="1.4"/>
+          <use href="#ic-cube" x="54" y="99" width="26" height="26" class="ic" color="#93C5FD" stroke="#93C5FD"/>
+          <text x="88" y="109" font-size="14" font-weight="700" fill="#F1F5F9">Kubernetes</text>
+          <text x="88" y="125" font-size="10" fill="#94A3B8">local cluster</text>
+        </g>
+        <g data-key="terraform">
+          <rect class="box" x="275" y="80" width="210" height="64" rx="18" fill="rgba(96,165,250,0.08)" stroke="#60A5FA" stroke-width="1.4"/>
+          <use href="#ic-layers" x="289" y="99" width="26" height="26" class="ic" color="#93C5FD" stroke="#93C5FD"/>
+          <text x="323" y="109" font-size="14" font-weight="700" fill="#F1F5F9">Terraform</text>
+          <text x="323" y="125" font-size="10" fill="#94A3B8">infra as code</text>
+        </g>
+        <g data-key="argoWorkflows">
+          <rect class="box" x="510" y="80" width="210" height="64" rx="18" fill="rgba(96,165,250,0.08)" stroke="#60A5FA" stroke-width="1.4"/>
+          <use href="#ic-dag" x="524" y="99" width="26" height="26" class="ic" color="#93C5FD" stroke="#93C5FD"/>
+          <text x="558" y="109" font-size="14" font-weight="700" fill="#F1F5F9">Argo Workflows</text>
+          <text x="558" y="125" font-size="10" fill="#94A3B8">runs the DAG</text>
+        </g>
+
+        <!-- ══ TIER 2 · DATA & FEATURES ══ -->
+        <rect data-key="bandData" x="20" y="214" width="720" height="134" rx="16" fill="rgba(148,163,184,0.045)" stroke="#94A3B8" stroke-width="1.3" opacity="0.85"/>
+        <rect data-key="bandData" x="38" y="204" width="148" height="20" rx="6" fill="#0F172A"/>
+        <text data-key="bandData" x="46" y="218" font-size="10" font-weight="800" letter-spacing="0.1em" fill="#94A3B8">DATA &amp; FEATURES</text>
+
+        <g data-key="postgres">
+          <rect class="box" x="158" y="254" width="210" height="64" rx="18" fill="rgba(148,163,184,0.08)" stroke="#94A3B8" stroke-width="1.4"/>
+          <use href="#ic-cylinder" x="172" y="273" width="26" height="26" class="ic" color="#E2E8F0" stroke="#E2E8F0"/>
+          <text x="206" y="283" font-size="14" font-weight="700" fill="#F1F5F9">Postgres</text>
+          <text x="206" y="299" font-size="10" fill="#94A3B8">offline store</text>
+        </g>
+        <g data-key="feast">
+          <rect class="box" x="393" y="254" width="210" height="64" rx="18" fill="rgba(148,163,184,0.08)" stroke="#94A3B8" stroke-width="1.4"/>
+          <use href="#ic-grid" x="407" y="273" width="26" height="26" class="ic" color="#E2E8F0" stroke="#E2E8F0"/>
+          <text x="441" y="283" font-size="14" font-weight="700" fill="#F1F5F9">Feast</text>
+          <text x="441" y="299" font-size="10" fill="#94A3B8">feature store</text>
+        </g>
+
+        <!-- ══ TIER 3 · MODEL & SERVING ══ -->
+        <rect data-key="bandModel" x="20" y="388" width="720" height="134" rx="16" fill="rgba(74,222,128,0.045)" stroke="#4ADE80" stroke-width="1.3" opacity="0.85"/>
+        <rect data-key="bandModel" x="38" y="378" width="158" height="20" rx="6" fill="#0F172A"/>
+        <text data-key="bandModel" x="46" y="392" font-size="10" font-weight="800" letter-spacing="0.1em" fill="#4ADE80">MODEL &amp; SERVING</text>
+
+        <g data-key="mlflow">
+          <rect class="box" x="40" y="428" width="210" height="64" rx="18" fill="rgba(74,222,128,0.08)" stroke="#4ADE80" stroke-width="1.4"/>
+          <use href="#ic-flask" x="54" y="447" width="26" height="26" class="ic" color="#86EFAC" stroke="#86EFAC"/>
+          <text x="88" y="457" font-size="14" font-weight="700" fill="#F1F5F9">MLflow</text>
+          <text x="88" y="473" font-size="10" fill="#94A3B8">registry</text>
+        </g>
+        <g data-key="minio">
+          <rect class="box" x="275" y="428" width="210" height="64" rx="18" fill="rgba(74,222,128,0.08)" stroke="#4ADE80" stroke-width="1.4"/>
+          <use href="#ic-bucket" x="289" y="447" width="26" height="26" class="ic" color="#86EFAC" stroke="#86EFAC"/>
+          <text x="323" y="457" font-size="14" font-weight="700" fill="#F1F5F9">Minio</text>
+          <text x="323" y="473" font-size="10" fill="#94A3B8">artifacts</text>
+        </g>
+        <g data-key="modelServer">
+          <rect class="box" x="510" y="428" width="210" height="64" rx="18" fill="rgba(74,222,128,0.08)" stroke="#4ADE80" stroke-width="1.4"/>
+          <use href="#ic-server" x="524" y="447" width="26" height="26" class="ic" color="#86EFAC" stroke="#86EFAC"/>
+          <text x="558" y="457" font-size="14" font-weight="700" fill="#F1F5F9">Model Server</text>
+          <text x="558" y="473" font-size="10" fill="#94A3B8">k8s Deploy + Svc</text>
+        </g>
+
+        <!-- ══ ASYNC · OBSERVABILITY ══ -->
+        <g data-key="monNode">
+          <rect class="box" x="230" y="562" width="300" height="56" rx="16" fill="rgba(100,116,139,0.06)" stroke="#64748B" stroke-width="1.4" stroke-dasharray="5 4"/>
+          <use href="#ic-gauge" x="244" y="579" width="22" height="22" class="ic" color="#CBD5E1" stroke="#CBD5E1"/>
+          <text x="274" y="587" font-size="13" font-weight="700" fill="#F1F5F9">Prometheus + Grafana</text>
+          <text x="274" y="602" font-size="10" fill="#94A3B8">async &middot; off request path</text>
+        </g>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════ PROOF ══════════════════════ -->
+<section class="section" id="proof">
+  <div class="eyebrow">Proven end-to-end</div>
+  <h2>It runs &mdash; data in, model out, live traffic served</h2>
+  <p class="lede">Every stage below executed successfully against the live cluster, not a diagram.</p>
+  <div class="cards3">
+    <div class="card c-slate reveal" style="--i:0">
+      <div class="card-top"><svg class="ic-card" viewBox="0 0 20 20"><use href="#ic-cylinder"/></svg><div class="num">01</div></div>
+      <h3>Data verified<span class="ref" data-jump="apx-a2">A2</span></h3>
+      <p>Data lands in Postgres and versions through Feast, checked before training.</p>
+    </div>
+    <div class="card c-green reveal" style="--i:1">
+      <div class="card-top"><svg class="ic-card" viewBox="0 0 20 20"><use href="#ic-shield-check"/></svg><div class="num">02</div></div>
+      <h3>Model gated on quality<span class="ref" data-jump="apx-a3">A3</span></h3>
+      <p>Only a model clearing 95% accuracy gets registered &mdash; no manual sign-off.</p>
+    </div>
+    <div class="card c-blue reveal" style="--i:2">
+      <div class="card-top"><svg class="ic-card" viewBox="0 0 20 20"><use href="#ic-split"/></svg><div class="num">03</div></div>
+      <h3>Live serving + A/B<span class="ref" data-jump="apx-a4">A4</span></h3>
+      <p>Two variants split live traffic on native Kubernetes &mdash; deployed only when ArgoCD says so.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════ WHY IT MATTERS ══════════════════════ -->
+<section class="section" id="why">
+  <div class="eyebrow">Why it matters</div>
+  <h2>A reusable blueprint, not a one-off demo</h2>
+  <div class="compare">
+    <div class="col left reveal" style="--i:0">
+      <h3>PROVEN HERE</h3>
+      <ul>
+        <li>Runs on a laptop &mdash; no cloud bill to validate the design</li>
+        <li>Every tool boundary tested against a real pipeline</li>
+        <li>A quality gate and a deploy gate, both proven live</li>
+      </ul>
+    </div>
+    <div class="col right reveal" style="--i:1">
+      <h3>PATH TO PRODUCTION<span class="ref" data-jump="apx-a5">A5</span></h3>
+      <ul>
+        <li>Swap Minikube for a managed cluster &mdash; same Terraform</li>
+        <li>Swap Minio for real object storage</li>
+        <li>Flip ArgoCD to automated sync once git is the source of truth</li>
+      </ul>
+    </div>
+  </div>
+  <div class="ask reveal" style="--i:2"><b>The ask:</b> use this as the reference architecture for the next MLOps evaluation.</div>
+</section>
+
+<!-- ══════════════════════ APPENDIX DIVIDER ══════════════════════ -->
+<section class="divider">
+  <div class="eyebrow">Appendix</div>
+  <h2>Detail.</h2>
+  <p>Stack versions, pipeline steps, and the serving experiment &mdash; sourced to the repo.</p>
+</section>
+
+<!-- ══════════════════════ A1 · STACK & VERSIONS ══════════════════════ -->
+<section class="section" id="apx-a1">
+  <div class="apx-tag">Appendix &middot; A1</div>
+  <h2>Stack &amp; versions</h2>
+  <table class="apx reveal" style="--i:0">
+    <thead><tr><th>Component</th><th>Role</th><th>Version</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">Minikube</td><td>Local Kubernetes cluster</td><td class="mono">v1.38.1</td></tr>
+      <tr><td class="mono">Kubernetes</td><td>Container orchestration</td><td class="mono">v1.37.0 (stable)</td></tr>
+      <tr><td class="mono">Helm</td><td>Chart-based installs</td><td class="mono">v4.2.4 CLI</td></tr>
+      <tr><td class="mono">Terraform</td><td>Infrastructure as code</td><td class="mono">1.16.0</td></tr>
+      <tr><td class="mono">K9s</td><td>Cluster inspection (dev tool)</td><td class="mono">v0.51.0</td></tr>
+      <tr><td class="mono">Argo Workflows</td><td>Pipeline execution engine</td><td class="mono">chart 2.0.2 (v4.1.2)</td></tr>
+      <tr><td class="mono">ArgoCD</td><td>GitOps deploy gate for serving</td><td class="mono">chart 10.4.0 (v3.5.1)</td></tr>
+      <tr><td class="mono">Metaflow</td><td>Flow definitions (dataflow/modelflow)</td><td class="mono">&gt;=2.19.38,&lt;3.0.0</td></tr>
+      <tr><td class="mono">Feast</td><td>Feature store (postgres extra)</td><td class="mono">&gt;=0.66.0</td></tr>
+      <tr><td class="mono">MLflow</td><td>Tracking + model registry</td><td class="mono">&gt;=3.15.2,&lt;4.0.0</td></tr>
+      <tr><td class="mono">Postgres</td><td>Offline store / datastore</td><td class="mono">Bitnami Helm chart (OCI)</td></tr>
+      <tr><td class="mono">Minio</td><td>S3-compatible storage (local stand-in)</td><td class="mono">community Helm chart</td></tr>
+      <tr><td class="mono">Prometheus</td><td>Metrics collection</td><td class="mono">chart 29.27.0</td></tr>
+      <tr><td class="mono">Grafana</td><td>Dashboards</td><td class="mono">chart 10.5.15</td></tr>
+      <tr><td class="mono">Ansible</td><td>Alternative automation path (optional)</td><td class="mono">playbook.yml, tagged</td></tr>
+    </tbody>
+  </table>
+  <div class="src">Python 3.13, dependency-managed with <span class="mono-inline" style="font-size:1em;">uv</span> (not Poetry). Source: README.md &middot; AGENT.md &middot; pyproject.toml &middot; tf/*.tf. Last checked 2026-08-27.</div>
+</section>
+
+<!-- ══════════════════════ A2 · DATA PIPELINE ══════════════════════ -->
+<section class="section" id="apx-a2">
+  <div class="apx-tag">Appendix &middot; A2</div>
+  <h2>Data pipeline &middot; Metaflow <span style="font-family:var(--mono);font-weight:700;">DataPipelineFlow</span></h2>
+  <table class="apx reveal" style="--i:0">
+    <thead><tr><th style="width:16%">Step</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">start</td><td>Loads the latest successful run's metadata for traceability.</td></tr>
+      <tr><td class="mono">create_db</td><td>Drops and recreates the target Postgres database.</td></tr>
+      <tr><td class="mono">create_table</td><td>Creates <span class="mono">iris_table</span> &mdash; 4 feature columns, class label, event timestamp.</td></tr>
+      <tr><td class="mono">data_extraction</td><td>Loads the sklearn Iris dataset; min-max scales the 4 feature columns.</td></tr>
+      <tr><td class="mono">data_upload</td><td>Inserts every scaled row into Postgres.</td></tr>
+      <tr><td class="mono">apply_data</td><td>Runs <span class="mono">feast apply</span> &mdash; registers feature definitions to the Feast registry.</td></tr>
+      <tr><td class="mono">fetch_data</td><td>Pulls historical features back out via Feast; asserts row count == 150.</td></tr>
+    </tbody>
+  </table>
+  <div class="src">Source: app/dataflow.py, run as the <span class="mono-inline" style="font-size:1em;">dataflow-step</span> container in argo-workflows/pipeline-workflowtemplate.yaml. Row-count assertion is the pipeline's only automated data check.</div>
+</section>
+
+<!-- ══════════════════════ A3 · MODEL PIPELINE ══════════════════════ -->
+<section class="section" id="apx-a3">
+  <div class="apx-tag">Appendix &middot; A3</div>
+  <h2>Model pipeline &middot; Metaflow <span style="font-family:var(--mono);font-weight:700;">ModelPipelineFlow</span></h2>
+  <table class="apx reveal" style="--i:0">
+    <thead><tr><th style="width:16%">Step</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">start</td><td>Pulls training features from Feast; 80/20 train-test split.</td></tr>
+      <tr><td class="mono">model_training</td><td>Fits a <span class="mono">DecisionTreeClassifier</span>; MLflow autologs params and metrics.</td></tr>
+      <tr><td class="mono">model_evaluation</td><td>Scores accuracy on the held-out test set.</td></tr>
+      <tr><td class="mono">model_registry</td><td>If accuracy &ge; 0.95, registers the model version in MLflow.</td></tr>
+      <tr><td class="mono">model_upload</td><td>If registered, uploads <span class="mono">model.pkl</span> to the Minio bucket.</td></tr>
+    </tbody>
+  </table>
+  <div class="gate-callout reveal" style="--i:1">
+    <div class="big">&ge;95%</div>
+    <div class="txt">The accuracy threshold is the only automated gate between a training run and deployment &mdash; below it, nothing gets registered or uploaded.</div>
+  </div>
+  <div class="src">Source: app/modelflow.py, model_registry step (test_accuracy &gt;= 0.95), run as the <span class="mono-inline" style="font-size:1em;">modelflow-step</span> container in the same Argo Workflow, right after dataflow.</div>
+</section>
+
+<!-- ══════════════════════ A4 · SERVING & EXPERIMENTATION ══════════════════════ -->
+<section class="section" id="apx-a4">
+  <div class="apx-tag">Appendix &middot; A4</div>
+  <h2>Serving &amp; experimentation</h2>
+  <div class="split">
+    <div class="p reveal" style="--i:0">
+      <div class="panel-title blue">Deploy config</div>
+      <table class="apx">
+        <thead><tr><th>Field</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>base</td><td class="mono">model-server &middot; 2 replicas</td></tr>
+          <tr><td>challenger</td><td class="mono">model-server-challenger &middot; 2 replicas</td></tr>
+          <tr><td>service</td><td class="mono">model-service &rarr; selects both variants</td></tr>
+          <tr><td>split control</td><td class="mono">replica-count ratio (kube-proxy round-robins)</td></tr>
+          <tr><td>deploy trigger</td><td class="mono">argocd app sync mlops-model-serving --local ./k8s</td></tr>
+        </tbody>
+      </table>
+      <div class="callout blue">ArgoCD's sync policy has no <span class="mono-inline" style="font-size:.95em;">automated:</span> block &mdash; a new model in Minio never starts serving traffic until someone runs the sync.</div>
+    </div>
+    <div class="p reveal" style="--i:1">
+      <div class="panel-title green">Sample request &rarr; observed split</div>
+      <div class="code-block">curl localhost:8080/predict \
+  -H "Content-Type: application/json" \
+  -d '{"data": [[1, 2, 3, 4]]}'</div>
+      <table class="apx">
+        <thead><tr><th>Variant</th><th class="num">Requests</th><th class="num">Share</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">base</td><td class="num">28</td><td class="num">47%</td></tr>
+          <tr><td class="mono">challenger</td><td class="num">32</td><td class="num">53%</td></tr>
+        </tbody>
+      </table>
+      <div class="callout green">Configured 50/50 by default (2 replicas each) &middot; this 60-request sample shows ordinary variance, not a routing bug. <span class="mono-inline" style="font-size:.9em;">kubectl port-forward</span> pins to one pod, so traffic has to originate inside the cluster to see the split. Prometheus + Grafana turn this into a live dashboard.</div>
+    </div>
+  </div>
+  <div class="src">Source: k8s/model-deployment.yaml &middot; k8s/model-challenger-deployment.yaml &middot; k8s/model-service.yaml &middot; app/serve.py &middot; app/sample_requests.py &middot; argocd/application.yaml &middot; README.md sample run.</div>
+</section>
+
+<!-- ══════════════════════ A5 · PRODUCTION READINESS ══════════════════════ -->
+<section class="section" id="apx-a5">
+  <div class="apx-tag">Appendix &middot; A5</div>
+  <h2>What's demo-only &mdash; production readiness gaps</h2>
+  <p class="lede">This stack optimizes for "runs on a laptop in one command," not "safe to expose." These are the deliberate shortcuts, and what closes each one.</p>
+  <table class="apx reveal" style="--i:0">
+    <thead><tr><th>Area</th><th>This repo (demo)</th><th>Needed for production</th></tr></thead>
+    <tbody>
+      <tr><td>Secrets</td><td>Postgres password hardcoded (<span class="mono-inline" style="font-size:.95em;">"hello"</span>); Minio uses static test keys</td><td>A real secret manager (Vault, External Secrets), rotated credentials</td></tr>
+      <tr><td>Model endpoint</td><td><span class="mono-inline" style="font-size:.95em;">/predict</span> has zero authentication</td><td>mTLS or an API gateway with OAuth/API keys</td></tr>
+      <tr><td>Transport</td><td>Argo Workflows UI serves over plain HTTP</td><td>TLS everywhere &mdash; ingress + cert-manager, or a mesh</td></tr>
+      <tr><td>Network</td><td>No NetworkPolicies; every pod can reach every pod</td><td>Namespace-scoped NetworkPolicies, least privilege</td></tr>
+      <tr><td>Data durability</td><td><span class="mono-inline" style="font-size:.95em;">minikube delete</span> wipes Postgres + Minio every run</td><td>Managed DB + object storage, with backups</td></tr>
+      <tr><td>Scaling</td><td>Fixed 2 replicas, no autoscaling, no resource limits</td><td>HPA, resource requests/limits, PodDisruptionBudgets</td></tr>
+      <tr><td>Identity</td><td>ArgoCD initial-admin secret used directly; broad SA tokens</td><td>SSO/OIDC, scoped RBAC per team</td></tr>
+    </tbody>
+  </table>
+  <div class="src">Source: tf/postgres.tf &middot; tf/argo.tf &middot; app/serve.py &middot; k8s/*.yaml &middot; AGENT.md.</div>
+</section>
+
+<footer class="close">mlops-simplified-repo &middot; a fork of <a href="https://github.com/wmaucla/mlops-kubernetes">mlops-kubernetes</a></footer>
+
+<script>
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+/* ── top reading-progress bar ── */
+const topProgress=document.getElementById('topProgress');
+let tpTicking=false;
+function onScrollProgress(){
+  if(tpTicking) return; tpTicking=true;
+  requestAnimationFrame(()=>{
+    const h=document.documentElement;
+    const total=h.scrollHeight-h.clientHeight;
+    const p=total>0?clamp(h.scrollTop/total,0,1):0;
+    topProgress.style.width=(p*100).toFixed(1)+'%';
+    tpTicking=false;
+  });
+}
+window.addEventListener('scroll',onScrollProgress,{passive:true});
+window.addEventListener('resize',onScrollProgress);
+onScrollProgress();
+
+/* ── generic fade-up reveal ── */
+const io=new IntersectionObserver(entries=>{
+  entries.forEach(en=>{
+    if(en.isIntersecting){ en.target.classList.add('show'); io.unobserve(en.target); }
+  });
+},{threshold:.15, rootMargin:'0px 0px -8% 0px'});
+document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+
+/* ── stepped scrollytelling: architecture diagram build-out ── */
+const STEPS=[
+  {show:[]},
+  {show:['bandInfra','k8s','terraform','argoWorkflows'], hi:['k8s','terraform','argoWorkflows']},
+  {show:['bandData','postgres','feast','edgeInfraData','edgePostgresFeast'], hi:['postgres','feast']},
+  {show:['bandModel','mlflow','minio','edgeDataModel','edgeMlflowMinio'], hi:['mlflow','minio']},
+  {show:['modelServer','edgeGate'], hi:['modelServer']},
+  {show:['monNode','edgeServerMon'], hi:['monNode']}
+];
+function applyStep(step){
+  const shown=new Set();
+  for(let i=1;i<=step;i++) STEPS[i].show.forEach(k=>shown.add(k));
+  const hiSet=new Set(step>=1 && STEPS[step].hi ? STEPS[step].hi : []);
+  document.querySelectorAll('#archSvg [data-key]').forEach(el=>{
+    const k=el.dataset.key;
+    el.classList.toggle('show', shown.has(k));
+    el.classList.toggle('hi', hiSet.has(k));
+  });
+}
+const archSteps=[...document.querySelectorAll('#architecture .step')];
+const archIo=new IntersectionObserver(entries=>{
+  entries.forEach(en=>{
+    if(!en.isIntersecting) return;
+    archSteps.forEach(s=>s.classList.remove('on'));
+    en.target.classList.add('on');
+    applyStep(+en.target.dataset.step);
+  });
+},{ rootMargin:'-45% 0px -45% 0px', threshold:0 });
+archSteps.forEach(s=>archIo.observe(s));
+applyStep(0);
+
+/* ── clickable A# refs jump to the matching appendix section ── */
+document.querySelectorAll('.ref[data-jump]').forEach(el=>{
+  el.addEventListener('click', ()=>{
+    const target=document.getElementById(el.dataset.jump);
+    if(target) target.scrollIntoView({behavior:'smooth', block:'start'});
+  });
+});
+const APX_IDS={A1:'apx-a1',A2:'apx-a2',A3:'apx-a3',A4:'apx-a4',A5:'apx-a5'};
+const APX_REGEX=/\b(A5|A4|A3|A2|A1)\b/g;
+function wrapApxRefs(root){
+  const walker=document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node){
+      const p=node.parentElement;
+      if(!p || p.closest('script, style, svg, h1, h2, .ref, .apx-link, .apx-tag')) return NodeFilter.FILTER_REJECT;
+      return APX_REGEX.test(node.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    }
+  });
+  const targets=[]; let n;
+  while((n=walker.nextNode())) targets.push(n);
+  targets.forEach(node=>{
+    const frag=document.createDocumentFragment();
+    let lastIndex=0;
+    node.nodeValue.replace(APX_REGEX, (match,_g,offset)=>{
+      frag.appendChild(document.createTextNode(node.nodeValue.slice(lastIndex,offset)));
+      const span=document.createElement('span');
+      span.className='apx-link'; span.dataset.apx=match; span.textContent=match;
+      span.addEventListener('click', ()=>{
+        const target=document.getElementById(APX_IDS[match]);
+        if(target) target.scrollIntoView({behavior:'smooth', block:'start'});
+      });
+      frag.appendChild(span);
+      lastIndex=offset+match.length;
+    });
+    frag.appendChild(document.createTextNode(node.nodeValue.slice(lastIndex)));
+    node.parentNode.replaceChild(frag, node);
+  });
+}
+wrapApxRefs(document.body);
+</script>
+</body>
+</html>

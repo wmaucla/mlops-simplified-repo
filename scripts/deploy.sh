@@ -1,8 +1,8 @@
 #!/bin/bash
-# Infra + pipeline-image bootstrap: starts minikube (if not already running), applies everything
-# terraform manages (postgres, minio, prometheus/grafana, ArgoCD, Argo Workflows), patches the
-# live postgres connection info into feature_store.yaml, and builds the pipeline image -- i.e.
-# everything needed right up to submitting the training pipeline as an Argo Workflow, but stops
+# Infra + image bootstrap: starts minikube (if not already running), applies everything terraform
+# manages (postgres, minio, mlflow, prometheus/grafana, ArgoCD, Argo Workflows), patches the live
+# postgres connection info into feature_store.yaml, and builds the pipeline + mlflow-server images --
+# i.e. everything needed right up to submitting the training pipeline as an Argo Workflow, but stops
 # there and prints the command to do that yourself. Unlike scripts/end_to_end_pipeline.sh, this
 # does NOT delete/reset an existing cluster -- it's meant to be safe to (re-)run against a cluster
 # you want to keep. See scripts/end_to_end_pipeline.sh for the full flow including training and
@@ -102,7 +102,9 @@ sed -i "s|^\(\s*path: postgresql://postgres:[^@]*@\)[^:]*|\1$PSQL_POD_IP|" app/f
 sed -i "12s/.*/    password: $POSTGRES_PASSWORD/" app/feast/feature_store.yaml
 sed -i "s|\(path: postgresql://postgres:\)[^@]*\(@.*\)|\1$POSTGRES_PASSWORD\2|" app/feast/feature_store.yaml
 
-# Step 6: Build the pipeline image inside minikube's docker daemon
+# Step 6: Build the pipeline image and the mlflow tracking-server image, both inside minikube's
+# docker daemon. mlflow-deployment (applied by terraform in Step 2) can't actually start until the
+# mlflow-server image exists -- it'll sit in ImagePullBackOff until this step builds it.
 echo
 echo "--- Building pipeline image inside minikube's docker daemon ---"
 eval $(minikube docker-env)
@@ -110,6 +112,17 @@ if ! docker build -t pipeline .; then
   echo "Docker build failed. Exiting." >&2
   exit 1
 fi
+
+echo
+echo "--- Building mlflow-server image inside minikube's docker daemon ---"
+if ! docker build -t mlflow-server ./mlflow; then
+  echo "mlflow-server image build failed. Exiting." >&2
+  exit 1
+fi
+
+echo
+echo "--- Waiting for the mlflow tracking server to become available ---"
+kubectl wait --for=condition=available deployment/mlflow-deployment --timeout=120s
 
 echo
 echo "===================================================================="
@@ -139,4 +152,8 @@ echo "       TLS on this port (unlike the Argo Workflows UI above). It's a self-
 echo "       click through your browser's warning (Advanced -> Proceed)."
 echo "    2. Username admin, password:"
 echo "         kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
+echo
+echo "  MLflow UI (tracked runs/registered models from training -- no login required):"
+echo "    kubectl port-forward svc/mlflow 5001:5000"
+echo "    then open http://localhost:5001"
 echo "===================================================================="
