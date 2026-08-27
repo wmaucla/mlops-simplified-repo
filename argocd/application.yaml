@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mlops-model-serving
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # This repoURL is not actually used for day-to-day deploys -- see AGENT.md. Deploy with
+    # `argocd app sync mlops-model-serving --local ./k8s`, which renders manifests from local files
+    # directly (the CLI flag docs literally say "no git queries will be made") and needs no commit,
+    # no push, and nothing special wired up in this cluster to reach this repo's working directory.
+    # repoURL is still a required field on the Application object, so it points at the real GitHub
+    # remote -- harmless since --local bypasses it, and it means flipping `syncPolicy.automated` back
+    # on later (after an actual push) would "just work" without touching this file.
+    repoURL: https://github.com/wmaucla/mlops-simplified-repo.git
+    targetRevision: main
+    path: k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  # Deliberately manual-only (no `automated:` block) -- deploying a new model is a decision, not
+  # something that should happen automatically the instant k8s/ changes. See AGENT.md for the exact
+  # commands to trigger a sync by hand (UI, argocd CLI, or plain kubectl -- no extra tool required).
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=false

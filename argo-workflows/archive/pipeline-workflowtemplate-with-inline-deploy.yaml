@@ -1,0 +1,152 @@
+# ARCHIVED -- not applied to the cluster, kept for reference only.
+#
+# This is the version of pipeline-workflowtemplate.yaml with a third `deploy-model` DAG step that
+# `kubectl apply`'d k8s/model-deployment.yaml + model-service.yaml right after modelflow finished.
+# It was live-verified working end-to-end (dataflow -> modelflow -> deploy-model all green,
+# resulting model-server pods healthy and serving real predictions). It was deliberately removed
+# from the active template because training and deploying got decoupled: model deployment is now
+# a separate, manual gate via ArgoCD (see argocd/application.yaml and AGENT.md) rather than
+# something that auto-happens at the end of every pipeline run. If you ever want pipeline-runs to
+# auto-deploy again, this is a working starting point -- note its metadata.name matches the live
+# `mlops-pipeline` WorkflowTemplate, so rename it before applying to avoid clobbering that one.
+#
+# Declarative replacement for the imperative "apply pod, poll status, apply next pod" loops
+# formerly in scripts/end_to_end_pipeline.sh. Submit with:
+#   argo submit --watch -n argo --from workflowtemplate/mlops-pipeline \
+#     -p postgres-host=$PSQL_POD_IP -p postgres-password=$POSTGRES_PASSWORD
+#
+# postgres-host/postgres-password default to the same placeholder values used elsewhere in this
+# repo's demo manifests -- same pre-existing caveat applies: postgres has no stable in-cluster
+# DNS wired up here, so the real pod IP has to be supplied (see AGENT.md).
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: mlops-pipeline
+  namespace: argo
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: postgres-host
+        value: "0.0.0.0"
+      - name: postgres-password
+        value: "hello"
+      - name: pipeline-image
+        value: "pipeline"
+
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: dataflow
+            template: dataflow-step
+          - name: modelflow
+            template: modelflow-step
+            dependencies: [dataflow]
+          - name: deploy-model
+            template: deploy-model-step
+            dependencies: [modelflow]
+
+    - name: dataflow-step
+      container:
+        image: "{{workflow.parameters.pipeline-image}}"
+        imagePullPolicy: Never
+        command: ["python"]
+        args: ["app/dataflow.py", "run"]
+        env:
+          - name: POSTGRES_HOST
+            value: "{{workflow.parameters.postgres-host}}"
+          - name: POSTGRES_PASSWORD
+            value: "{{workflow.parameters.postgres-password}}"
+
+    - name: modelflow-step
+      container:
+        image: "{{workflow.parameters.pipeline-image}}"
+        imagePullPolicy: Never
+        command: ["python"]
+        args: ["app/modelflow.py", "run"]
+        env:
+          # modelflow.py's own default (http://minio:9000) is a bare service name, which only
+          # resolves within minio's own namespace ("default"). This step runs in "argo" (where the
+          # WorkflowTemplate lives), so it needs the fully-qualified cross-namespace DNS name.
+          - name: MINIO_ENDPOINT
+            value: "http://minio.default.svc.cluster.local:9000"
+
+    - name: deploy-model-step
+      # `kubectl apply` (create-or-update), not `kubectl rollout restart` -- restart requires the
+      # Deployment to already exist, which breaks a from-scratch run where model-server has never
+      # been created yet. The manifests are inlined here (rather than mounted from the repo) so
+      # this step has no dependency on the ArgoCD/minikube-mount machinery -- the pipeline should
+      # succeed on its own even if that mount isn't running. Keep this in sync with
+      # k8s/model-deployment.yaml and k8s/model-service.yaml if either changes.
+      container:
+        image: "docker.io/bitnami/kubectl:latest"
+        command: ["sh", "-c"]
+        args:
+          - |
+            cat <<'EOF' | kubectl apply -n default -f -
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: model-server
+              labels:
+                app: model-server
+                variant: base
+            spec:
+              replicas: 2
+              selector:
+                matchLabels:
+                  app: model-server
+                  variant: base
+              template:
+                metadata:
+                  labels:
+                    app: model-server
+                    variant: base
+                spec:
+                  containers:
+                  - name: model-server
+                    image: "{{workflow.parameters.pipeline-image}}"
+                    imagePullPolicy: Never
+                    command: ["python"]
+                    args: ["app/serve.py"]
+                    env:
+                    - name: MODEL_VARIANT
+                      value: "base"
+                    - name: BUCKET_NAME
+                      value: "demo-test-bucket"
+                    - name: MODEL_KEY
+                      value: "iris-model.pkl"
+                    - name: MINIO_ENDPOINT
+                      value: "http://minio:9000"
+                    - name: MINIO_ACCESS_KEY
+                      value: "test-access-key"
+                    - name: MINIO_SECRET_KEY
+                      value: "test-secret-key"
+                    ports:
+                    - containerPort: 8080
+                    readinessProbe:
+                      httpGet:
+                        path: /healthz
+                        port: 8080
+                      initialDelaySeconds: 5
+                      periodSeconds: 5
+                    livenessProbe:
+                      httpGet:
+                        path: /healthz
+                        port: 8080
+                      initialDelaySeconds: 10
+                      periodSeconds: 10
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: model-service
+            spec:
+              selector:
+                app: model-server
+              ports:
+              - port: 80
+                targetPort: 8080
+            EOF

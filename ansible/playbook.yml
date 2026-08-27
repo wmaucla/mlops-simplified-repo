@@ -1,0 +1,214 @@
+---
+# Ansible alternative to scripts/cursor_steps.sh -- same end-to-end sequence, using
+# kubernetes.core modules + Jinja templating instead of raw kubectl/sed. Kept alongside the shell
+# script deliberately (not a replacement); see AGENT.md for why both exist.
+#
+# Usage:
+#   ansible-galaxy collection install -r ansible/requirements.yml
+#   ansible-playbook ansible/playbook.yml
+#
+# The minikube reset (delete + start) is behind the "reset" tag since it's destructive to any
+# cluster you already have up -- skip it against a cluster you want to keep:
+#   ansible-playbook ansible/playbook.yml --skip-tags reset
+#
+# If `docker build`/`docker run` fail after this with a "client version X is too new" error, your
+# host docker CLI negotiates a newer API version than minikube's internal dockerd supports -- set
+# -e docker_api_version=<the max version the error reports> (see AGENT.md).
+
+- name: MLOps simplified repo bootstrap
+  hosts: local
+  connection: local
+  gather_facts: false
+
+  vars:
+    pipeline_image: pipeline
+    docker_api_version: ""
+    repo_root: "{{ playbook_dir }}/.."
+
+  tasks:
+    - name: Reset minikube
+      tags: [reset]
+      block:
+        - name: Delete any existing minikube cluster
+          ansible.builtin.command: minikube delete
+          register: minikube_delete
+          changed_when: "'Deleted' in minikube_delete.stdout"
+          failed_when: false
+
+        - name: Start minikube
+          ansible.builtin.command: minikube start --cpus=4 --memory=16384
+          changed_when: true
+
+    - name: Initialize and apply terraform
+      community.general.terraform:
+        project_path: "{{ repo_root }}/tf"
+        force_init: true
+        state: present
+
+    - name: Wait for the postgres pod to be Ready
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: default
+        label_selectors:
+          - app.kubernetes.io/name=postgresql
+        wait: true
+        wait_condition:
+          type: Ready
+          status: "True"
+        wait_timeout: 120
+
+    - name: Look up the postgres pod (for its IP -- no stable in-cluster DNS wired up, see AGENT.md)
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: default
+        name: psql-postgresql-0
+      register: psql_pod
+
+    - name: Look up the postgres password secret
+      kubernetes.core.k8s_info:
+        kind: Secret
+        namespace: default
+        name: psql-postgresql
+      register: psql_secret
+
+    - name: Set postgres connection facts
+      ansible.builtin.set_fact:
+        postgres_host: "{{ psql_pod.resources[0].status.podIP }}"
+        postgres_password: "{{ psql_secret.resources[0].data['postgres-password'] | b64decode }}"
+
+    - name: Render app/feast/feature_store.yaml with the live postgres connection info
+      ansible.builtin.template:
+        src: templates/feature_store.yaml.j2
+        dest: "{{ repo_root }}/app/feast/feature_store.yaml"
+
+    - name: Build the pipeline image inside minikube's docker daemon
+      ansible.builtin.shell: |
+        set -euo pipefail
+        eval $(minikube docker-env)
+        {% if docker_api_version %}export DOCKER_API_VERSION="{{ docker_api_version }}"{% endif %}
+        docker build -t {{ pipeline_image }} "{{ repo_root }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Apply the dataflow pod
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: metaflow-dataflow-pod
+            namespace: default
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: metaflow-sample-container
+                image: "{{ pipeline_image }}"
+                imagePullPolicy: Never
+                env:
+                  - name: POSTGRES_HOST
+                    value: "{{ postgres_host }}"
+                  - name: POSTGRES_PASSWORD
+                    value: "{{ postgres_password }}"
+                command: ["python"]
+                args: ["app/dataflow.py", "run"]
+
+    - name: Wait for the dataflow pod to finish
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: default
+        name: metaflow-dataflow-pod
+      register: dataflow_pod
+      until: dataflow_pod.resources | length > 0 and dataflow_pod.resources[0].status.phase in ["Succeeded", "Failed"]
+      retries: 60
+      delay: 10
+      failed_when: dataflow_pod.resources[0].status.phase == "Failed"
+
+    - name: Apply the modelflow pod
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: metaflow-modelflow-pod
+            namespace: default
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: metaflow-container
+                image: "{{ pipeline_image }}"
+                imagePullPolicy: Never
+                # MINIO_ENDPOINT is left unset: modelflow.py's own default (http://minio:9000)
+                # already points at the in-cluster minio Service.
+                command: ["python"]
+                args: ["app/modelflow.py", "run"]
+
+    - name: Wait for the modelflow pod to finish
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: default
+        name: metaflow-modelflow-pod
+      register: modelflow_pod
+      until: modelflow_pod.resources | length > 0 and modelflow_pod.resources[0].status.phase in ["Succeeded", "Failed"]
+      retries: 60
+      delay: 10
+      failed_when: modelflow_pod.resources[0].status.phase == "Failed"
+
+    - name: Deploy the native model server
+      kubernetes.core.k8s:
+        state: present
+        src: "{{ item }}"
+      loop:
+        - "{{ repo_root }}/k8s/model-deployment.yaml"
+        - "{{ repo_root }}/k8s/model-service.yaml"
+
+    - name: Wait for the model-server deployment to become available
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: default
+        name: model-server
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 300
+
+    - name: Sample the deployed model
+      block:
+        - name: Start a background port-forward to model-service
+          ansible.builtin.shell: |
+            nohup kubectl port-forward svc/model-service 8080:80 > /tmp/ansible-model-port-forward.log 2>&1 < /dev/null &
+            echo $!
+          register: port_forward
+          changed_when: true
+
+        - name: Wait for the port-forward to come up
+          ansible.builtin.uri:
+            url: http://localhost:8080/healthz
+            status_code: 200
+          register: health
+          until: health.status == 200
+          retries: 10
+          delay: 1
+
+        - name: POST a sample prediction request
+          ansible.builtin.uri:
+            url: http://localhost:8080/predict
+            method: POST
+            body_format: json
+            body:
+              data: [[1.0, 2.0, 3.0, 4.0]]
+            status_code: 200
+          register: prediction
+
+        - name: Show the prediction result
+          ansible.builtin.debug:
+            var: prediction.json
+      always:
+        - name: Kill the port-forward
+          ansible.builtin.shell: "kill {{ port_forward.stdout_lines[-1] }}"
+          when: port_forward.stdout_lines is defined
+          failed_when: false
+          changed_when: false

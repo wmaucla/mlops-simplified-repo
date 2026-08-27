@@ -1,0 +1,35 @@
+# ARCHIVED -- not applied to the cluster, kept for reference only. Paired with
+# pipeline-workflowtemplate-with-inline-deploy.yaml in this same directory; not needed by the
+# active pipeline-workflowtemplate.yaml, which no longer touches k8s/ at all.
+#
+# Grants the argo-workflows chart's "argo-workflow" service account (created via
+# workflow.serviceAccount.create=true in argo.tf, living in the "argo" namespace) enough extra
+# access to `kubectl apply` the model-server Deployment + Service into "default" as the last step
+# of pipeline-workflowtemplate.yaml. Everything else the workflow steps need (running pods, writing
+# status back) is already wired up by the chart itself via controller.workflowNamespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-workflow-model-deploy
+  namespace: default
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-workflow-model-deploy
+  namespace: default
+subjects:
+  - kind: ServiceAccount
+    name: argo-workflow
+    namespace: argo
+roleRef:
+  kind: Role
+  name: argo-workflow-model-deploy
+  apiGroup: rbac.authorization.k8s.io

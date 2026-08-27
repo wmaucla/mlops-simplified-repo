@@ -1,0 +1,18 @@
+# ARCHIVED -- superseded by argo-workflows/pipeline-workflowtemplate.yaml (modelflow-step), which
+# runs this same command as part of a formalized Argo Workflow instead of a bare kubectl-applied
+# Pod. Kept for quick manual debugging (`kubectl apply -f jobs/archive/metaflow_modelflow_pod.yaml`
+# still works fine on its own) -- not applied by any script or terraform resource.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: metaflow-modelflow-pod
+spec:
+  restartPolicy: Never  # run only once
+  containers:
+  - name: metaflow-container
+    image: pipeline
+    imagePullPolicy: Never
+    # MINIO_ENDPOINT is left unset: modelflow.py's own default (http://minio:9000) already
+    # points at the in-cluster minio Service, so no pod-IP lookup is needed here.
+    command: ["python"]
+    args: ["app/modelflow.py", "run"]

@@ -1,0 +1,23 @@
+# ARCHIVED -- superseded by argo-workflows/pipeline-workflowtemplate.yaml (dataflow-step), which
+# runs this same command as part of a formalized Argo Workflow instead of a bare kubectl-applied
+# Pod. Kept for quick manual debugging (`kubectl apply -f jobs/archive/metaflow_dataflow_pod.yaml`
+# still works fine on its own) -- not applied by any script or terraform resource.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: metaflow-dataflow-pod
+spec:
+  restartPolicy: Never  # run only once
+  containers:
+  - name: metaflow-sample-container
+    image: pipeline
+    imagePullPolicy: Never
+    env:
+      - name: POSTGRES_HOST
+        value: "10.244.0.11"
+      - name: POSTGRES_PASSWORD
+        value: "hello"
+    # command: ["/bin/sh"]
+    # args: ["-c", "sleep infinity"]  # better for debugging
+    command: ["python"]
+    args: ["app/dataflow.py", "run"]

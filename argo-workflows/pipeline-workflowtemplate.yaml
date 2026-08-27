@@ -1,0 +1,66 @@
+# Declarative replacement for the imperative "apply pod, poll status, apply next pod" loops
+# formerly in scripts/end_to_end_pipeline.sh. Submit with:
+#   argo submit --watch -n argo --from workflowtemplate/mlops-pipeline \
+#     -p postgres-host=$PSQL_POD_IP -p postgres-password=$POSTGRES_PASSWORD
+#
+# postgres-host/postgres-password default to the same placeholder values used elsewhere in this
+# repo's demo manifests -- same pre-existing caveat applies: postgres has no stable in-cluster
+# DNS wired up here, so the real pod IP has to be supplied (see AGENT.md).
+#
+# Deliberately trains only -- it does NOT deploy the model. Training and deployment are decoupled:
+# a new model landing in minio doesn't automatically start serving traffic. Deploying is a separate,
+# manual step via ArgoCD (see argocd/application.yaml and AGENT.md for the exact sync commands).
+# An earlier version of this template had a third `deploy-model` step that auto-applied
+# k8s/model-deployment.yaml right after training; it worked (live-verified), but was removed in
+# favor of that manual gate. See argo-workflows/archive/ if you want it back.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: mlops-pipeline
+  namespace: argo
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: postgres-host
+        value: "0.0.0.0"
+      - name: postgres-password
+        value: "hello"
+      - name: pipeline-image
+        value: "pipeline"
+
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: dataflow
+            template: dataflow-step
+          - name: modelflow
+            template: modelflow-step
+            dependencies: [dataflow]
+
+    - name: dataflow-step
+      container:
+        image: "{{workflow.parameters.pipeline-image}}"
+        imagePullPolicy: Never
+        command: ["python"]
+        args: ["app/dataflow.py", "run"]
+        env:
+          - name: POSTGRES_HOST
+            value: "{{workflow.parameters.postgres-host}}"
+          - name: POSTGRES_PASSWORD
+            value: "{{workflow.parameters.postgres-password}}"
+
+    - name: modelflow-step
+      container:
+        image: "{{workflow.parameters.pipeline-image}}"
+        imagePullPolicy: Never
+        command: ["python"]
+        args: ["app/modelflow.py", "run"]
+        env:
+          # modelflow.py's own default (http://minio:9000) is a bare service name, which only
+          # resolves within minio's own namespace ("default"). This step runs in "argo" (where the
+          # WorkflowTemplate lives), so it needs the fully-qualified cross-namespace DNS name.
+          - name: MINIO_ENDPOINT
+            value: "http://minio.default.svc.cluster.local:9000"

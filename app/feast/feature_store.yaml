@@ -1,0 +1,16 @@
+project: iris_test_dataset
+provider: local
+registry:
+    registry_type: sql
+    path: postgresql://postgres:hello@10.244.0.10:5432/mydb
+    cache_ttl_seconds: 60
+online_store: null
+offline_store:
+    host: 10.244.0.10
+    database: mydb
+    user: postgres
+    password: hello
+    type: postgres
+    port: 5432
+    sslmode: disable
+entity_key_serialization_version: 2

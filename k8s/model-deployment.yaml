@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model-server
+  labels:
+    app: model-server
+    variant: base
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: model-server
+      variant: base
+  template:
+    metadata:
+      labels:
+        app: model-server
+        variant: base
+    spec:
+      containers:
+      - name: model-server
+        image: pipeline
+        imagePullPolicy: Never
+        command: ["python"]
+        args: ["app/serve.py"]
+        env:
+        - name: MODEL_VARIANT
+          value: "base"
+        - name: BUCKET_NAME
+          value: "demo-test-bucket"
+        - name: MODEL_KEY
+          value: "iris-model.pkl"
+        - name: MINIO_ENDPOINT
+          value: "http://minio:9000"
+        - name: MINIO_ACCESS_KEY
+          value: "test-access-key"
+        - name: MINIO_SECRET_KEY
+          value: "test-secret-key"
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10

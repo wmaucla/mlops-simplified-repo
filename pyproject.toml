@@ -1,0 +1,122 @@
+[project]
+name = "mlops"
+version = "0.1.0"
+description = ""
+authors = [{ name = "wmaucla", email = "williammaucla@gmail.com" }]
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "pandas>=2.3.3,<3.0.0", # mlflow 3.x caps pandas at <3
+    "scikit-learn>=1.9.0,<2.0.0",
+    "metaflow>=2.19.38,<3.0.0",
+    "mlflow>=3.15.2,<4.0.0",
+    "feast[postgres]>=0.66.0",
+    "diagrams>=0.25.1,<0.26.0",
+    "psycopg2-binary>=2.9.12,<3.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "black>=26.0,<27.0",
+    "ruff>=0.16.0,<0.18.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+select = [
+    "E",     # pycodestyle
+    "F",     # pyflakes
+    "I",     # isort
+    "A",     # flake8-builtins
+    "ASYNC", # flake8-async
+    "C4",    # flake8-comprehensions
+    # flake8-bandit
+    "S102",
+    "S110",
+    "S112",
+    "S301",
+    "S324",
+    "S501",
+    "S506",
+    # pylint refactor
+    "PLR5501",
+    # pylint error
+    "PLE1142",
+    # pylint convention
+    "PLC1901",
+    "C901",
+    "SIM108",
+    "SIM110",
+    "SIM115",
+    ## docstrings
+    "D300",
+    "D402",
+    "D417",
+    "D418",
+    "D419",
+]
+ignore = ["A003"] #, "DTZ005", "DTZ011"]
+
+# Allow autofix for all enabled rules (when `--fix`) is provided.
+fixable = [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "I",
+    "N",
+    "Q",
+    "S",
+    "T",
+    "W",
+    "ANN",
+    "ARG",
+    "BLE",
+    "COM",
+    "DJ",
+    "DTZ",
+    "EM",
+    "ERA",
+    "EXE",
+    "FBT",
+    "ICN",
+    "INP",
+    "ISC",
+    "NPY",
+    "PD",
+    "PGH",
+    "PIE",
+    "PL",
+    "PT",
+    "PTH",
+    "PYI",
+    "RET",
+    "RSE",
+    "RUF",
+    "SIM",
+    "SLF",
+    "TCH",
+    "TID",
+    "TRY",
+    "UP",
+    "YTT",
+]
+# Allow ruff to use unstable rules and fixes
+preview = true
+
+unfixable = []
+
+# Exclude a variety of commonly ignored directories.
+exclude = []
+
+# Same as Black.
+line-length = 120
+
+
+[tool.ruff.pydocstyle]
+convention = "google" # Accepts: "google", "numpy", or "pep257".
