@@ -28,13 +28,13 @@ with Diagram("MLops Platform"):
         terraform = Terraform("Terraform Install")
         postgres = Postgresql("Postgres DB")
         minio_bucket = S3("Minio Bucket (mock S3)")
-        mlflow = Mlflow("MLflow Registry")
+        mlflow = Mlflow("MLflow\n(tracking server + UI,\nnot just the library)")
         feast = Custom("Feast Feature Store", "./icons/feast.png")
         prom = Prometheus("Metrics")
         grafana = Grafana("Metrics")
         argocd = ArgoCD("ArgoCD\n(manual sync only)")
 
-        minikube >> terraform >> [postgres, minio_bucket, argocd]
+        minikube >> terraform >> [postgres, minio_bucket, mlflow, argocd]
         terraform >> [prom, grafana]
 
         with Cluster("Argo Workflows: mlops-pipeline\n(training only, no auto-deploy)"):
